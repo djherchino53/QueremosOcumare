@@ -5,6 +5,9 @@ use Livewire\Volt\Volt;
 
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use App\Http\Controllers\MedicalHistoryDocumentController;
+use App\Http\Controllers\DeliveryReportController;
+use App\Http\Controllers\SupplyOrderController;
 
 Route::get('/', function () {
     return redirect()->route('login');
@@ -47,6 +50,30 @@ Route::middleware(['auth'])->group(function () {
 
     Route::middleware(['role:super_admin,admin,pharmacist,nurse'])->group(function () {
         Volt::route('/supplies', 'supplies.index')->name('supplies.index');
+    });
+
+    // Órdenes de entrada y salida de inventario
+    Route::middleware(['role:super_admin,admin,pharmacist'])->group(function () {
+        Volt::route('/supply-orders', 'supply-orders.index')->name('supply-orders.index');
+        Route::get('/supply-orders/{order}/print', [SupplyOrderController::class, 'print'])->name('supply-orders.print');
+    });
+
+    // Récipes por despachar en la farmacia de la fundación
+    Route::middleware(['role:super_admin,admin,pharmacist'])->group(function () {
+        Volt::route('/prescriptions', 'prescriptions.index')->name('prescriptions.index');
+        Route::get('/prescriptions/report', DeliveryReportController::class)->name('prescriptions.report');
+    });
+
+    // Impresión: la ordena el médico tratante (admins pueden reimprimir). Permiso fino en el controlador.
+    Route::middleware(['role:super_admin,admin,doctor'])->group(function () {
+        Route::get('/medical-histories/{history}/print/{documents}', [MedicalHistoryDocumentController::class, 'print'])
+            ->name('medical-histories.print');
+    });
+
+    // Exámenes adjuntos (permiso fino en el controlador)
+    Route::middleware(['role:super_admin,admin,doctor,nurse'])->group(function () {
+        Route::get('/medical-attachments/{attachment}', [MedicalHistoryDocumentController::class, 'attachment'])
+            ->name('medical-attachments.show');
     });
 
     Route::post('logout', function (Request $request) {

@@ -15,6 +15,7 @@
             'cash' => 'Caja',
             'reports' => 'Reportes',
             'supplies' => 'Insumos',
+            'supply-orders' => 'Órdenes de Entrada y Salida',
             'profile' => 'Mi Cuenta',
         ];
 

@@ -60,7 +60,24 @@ return [
             'report' => false,
         ],
 
+        // Supabase Storage (API compatible con S3). Bucket privado para exámenes médicos.
+        'supabase' => [
+            'driver' => 's3',
+            'key' => env('SUPABASE_S3_KEY'),
+            'secret' => env('SUPABASE_S3_SECRET'),
+            'region' => env('SUPABASE_S3_REGION', 'ca-central-1'),
+            'bucket' => env('SUPABASE_S3_BUCKET', 'medical-attachments'),
+            'endpoint' => env('SUPABASE_S3_ENDPOINT'), // https://<proyecto>.supabase.co/storage/v1/s3
+            'use_path_style_endpoint' => true,
+            'visibility' => 'private',
+            'throw' => true,
+            'report' => true,
+        ],
+
     ],
+
+    // Disco donde se guardan los exámenes adjuntos a las historias médicas.
+    'attachments_disk' => env('MEDICAL_ATTACHMENTS_DISK', 'local'),
 
     /*
     |--------------------------------------------------------------------------

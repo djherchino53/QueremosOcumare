@@ -20,7 +20,7 @@ new class extends Component {
 
     public function showHistory(MedicalHistory $history)
     {
-        $this->selectedHistory = $history->load('doctor');
+        $this->selectedHistory = $history->load(['doctor', 'attachments', 'prescriptionItems']);
         $this->isHistoryModalOpen = true;
     }
 
@@ -169,7 +169,7 @@ new class extends Component {
                             <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
                                 <div class="relative">
                                     <p class="line-clamp-2 text-sm text-gray-600 leading-relaxed pr-4">
-                                        <span class="font-bold text-gray-700">Tratamiento:</span> {{ $history->treatment }}
+                                        <span class="font-bold text-gray-700">Indicaciones Médicas:</span> {{ $history->treatment }}
                                     </p>
                                 </div>
                                 <div class="flex justify-end items-center">
@@ -233,31 +233,68 @@ new class extends Component {
 
                 <!-- Content -->
                 <div class="flex-1 overflow-y-auto p-10 space-y-10 bg-white">
-                    <!-- Diagnóstico -->
+                    <!-- Informe médico -->
                     <section>
                         <h4 class="text-sm font-bold text-gray-500 uppercase mb-3 tracking-widest flex items-center gap-2">
                             <span class="w-2 h-2 rounded-full bg-indigo-600"></span>
-                            Diagnóstico Principal
+                            Informe Médico
                         </h4>
                         <div class="bg-indigo-50 p-6 rounded-xl border border-indigo-100">
-                            <p class="text-gray-800 font-semibold text-sm leading-relaxed">
+                            <p class="text-gray-800 font-semibold text-sm leading-relaxed whitespace-pre-line">
                                 {{ $selectedHistory->diagnosis }}
                             </p>
                         </div>
                     </section>
 
-                    <!-- Tratamiento -->
+                    <!-- Indicaciones médicas -->
                     <section>
                         <h4 class="text-sm font-bold text-gray-500 uppercase mb-3 tracking-widest flex items-center gap-2">
                             <span class="w-2 h-2 rounded-full bg-green-600"></span>
-                            Tratamiento e Indicaciones
+                            Indicaciones Médicas
                         </h4>
                         <div class="bg-green-50 p-6 rounded-xl border border-green-100">
-                            <p class="text-gray-700 leading-relaxed text-sm">
+                            <p class="text-gray-700 leading-relaxed text-sm whitespace-pre-line">
                                 {{ $selectedHistory->treatment }}
                             </p>
                         </div>
                     </section>
+
+                    @if($selectedHistory->prescriptionItems->isNotEmpty())
+                        <section>
+                            <h4 class="text-sm font-bold text-gray-500 uppercase mb-3 tracking-widest flex items-center gap-2">
+                                <span class="w-2 h-2 rounded-full bg-emerald-600"></span>
+                                Medicamentos
+                            </h4>
+                            <ul class="divide-y divide-gray-100 border border-gray-100 rounded-xl">
+                                @foreach($selectedHistory->prescriptionItems as $item)
+                                    <li class="px-4 py-2 text-sm flex justify-between gap-3">
+                                        <span><strong>{{ $item->name }}</strong> <span class="text-gray-500">{{ $item->indications }}</span></span>
+                                        <span class="whitespace-nowrap text-xs text-gray-500">x{{ $item->quantity }} ·
+                                            {{ $item->isInternal() ? ($item->delivered_at ? 'Entregado' : 'Farmacia fundación') : 'Farmacia externa' }}</span>
+                                    </li>
+                                @endforeach
+                            </ul>
+                        </section>
+                    @endif
+
+                    @if($selectedHistory->attachments->isNotEmpty() && $selectedHistory->canBeViewedBy(auth()->user()))
+                        <section>
+                            <h4 class="text-sm font-bold text-gray-500 uppercase mb-3 tracking-widest flex items-center gap-2">
+                                <span class="w-2 h-2 rounded-full bg-blue-600"></span>
+                                Exámenes adicionales
+                            </h4>
+                            <ul class="space-y-1">
+                                @foreach($selectedHistory->attachments as $attachment)
+                                    <li>
+                                        <a href="{{ route('medical-attachments.show', $attachment) }}" target="_blank"
+                                            class="text-sm text-indigo-600 hover:underline">
+                                            <span class="font-semibold text-gray-600">{{ $attachment->typeLabel() }}:</span> {{ $attachment->original_name }}
+                                        </a>
+                                    </li>
+                                @endforeach
+                            </ul>
+                        </section>
+                    @endif
 
                     <!-- Notas -->
                     <section>
@@ -313,10 +350,12 @@ new class extends Component {
                         class="px-10 py-3 bg-red-600 text-white text-[11px] uppercase tracking-widest font-semibold rounded-xl shadow hover:bg-red-700 transition">
                         Cerrar
                     </button>
-                    <button
-                        class="px-10 py-3 bg-indigo-600 text-white text-[11px] uppercase tracking-widest font-semibold rounded-xl shadow hover:bg-indigo-700 transition">
-                        Imprimir
-                    </button>
+                    @if($selectedHistory->canBePrintedBy(auth()->user()))
+                        <a href="{{ route('medical-histories.print', [$selectedHistory, 'informe']) }}" target="_blank"
+                            class="px-10 py-3 bg-indigo-600 text-white text-[11px] uppercase tracking-widest font-semibold rounded-xl shadow hover:bg-indigo-700 transition">
+                            Imprimir informe
+                        </a>
+                    @endif
                 </div>
             </div>
         </div>

@@ -14,7 +14,8 @@ new class extends Component {
     public $isModalOpen = false;
     public $isEditMode = false;
     public $filterStatus = '';
-    public $filterPatientId = '';
+    public $filterPatientSearch = ''; // nombre o cédula
+    public $formPatientSearch = '';   // buscador del formulario de cita
     public $filterDoctorId = '';
     public $filterDate = '';
     public $filterFrom = '';
@@ -57,6 +58,19 @@ new class extends Component {
         }
     }
 
+    public function updatedFormPatientSearch()
+    {
+        // Si la búsqueda deja un solo paciente, se selecciona solo.
+        $term = trim($this->formPatientSearch);
+        if ($term === '') {
+            return;
+        }
+        $matches = Patient::search($term)->limit(2)->pluck('id');
+        if ($matches->count() === 1) {
+            $this->patient_id = $matches->first();
+        }
+    }
+
     public function with()
     {
         $query = Appointment::with(['patient', 'doctor.specialties'])->orderBy('date', 'desc');
@@ -65,15 +79,18 @@ new class extends Component {
             $query->where('status', $this->filterStatus);
         }
 
-        if ($this->filterPatientId) {
-            $query->where('patient_id', $this->filterPatientId);
+        $patientSearch = trim($this->filterPatientSearch);
+        if ($patientSearch !== '') {
+            $query->whereHas('patient', fn ($q) => $q->search($patientSearch));
         }
 
         if ($this->filterDoctorId) {
             $query->where('doctor_id', $this->filterDoctorId);
         }
 
-        if ($this->filterFrom) {
+        if ($patientSearch !== '') {
+            // Sin filtro de fecha: se muestran todas las citas del paciente buscado.
+        } elseif ($this->filterFrom) {
             $query->whereBetween('date', [$this->filterFrom, date('Y-m-d')]);
         } elseif ($this->filterDate) {
             $query->where('date', $this->filterDate);
@@ -96,9 +113,16 @@ new class extends Component {
             });
         }
 
+        // En el formulario, la lista de pacientes se filtra con el buscador (sin perder el ya seleccionado).
+        $formSearch = trim($this->formPatientSearch);
+        $formPatients = $formSearch === ''
+            ? $patientsQuery->get()
+            : (clone $patientsQuery)->where(fn ($q) => $q->search($formSearch)
+                ->when($this->patient_id, fn ($q) => $q->orWhere('id', $this->patient_id)))->get();
+
         return [
             'appointmentsList' => $query->get(),
-            'patients' => $patientsQuery->get(),
+            'patients' => $formPatients,
             'doctors' => User::where('role', 'doctor')->orderBy('name')->get(),
             // Para asignar citas: solo médicos activos, más el de la cita que se está editando.
             'canAttend' => $this->canAttend(),
@@ -165,7 +189,7 @@ new class extends Component {
                     ->where(fn ($q) => $q->where('is_active', true)
                         ->orWhere('id', $this->appointmentId ? Appointment::find($this->appointmentId)?->doctor_id : 0))),
             ],
-            'date' => 'required|date|after_or_equal:today',
+            'date' => 'required|date|after_or_equal:' . today(config('app.local_timezone'))->format('Y-m-d'),
             'time' => 'required',
             'status' => 'required',
             'price' => 'required|numeric|min:0',
@@ -174,10 +198,12 @@ new class extends Component {
 
     public function openModal()
     {
-        $this->reset(['patient_id', 'doctor_id', 'date', 'time', 'status', 'specialty', 'notes', 'appointmentId', 'isEditMode', 'selectedStudyIds', 'availableStudies']);
+        $this->reset(['patient_id', 'formPatientSearch', 'doctor_id', 'date', 'time', 'status', 'specialty', 'notes', 'appointmentId', 'isEditMode', 'selectedStudyIds', 'availableStudies']);
         $this->includeConsultation = true;
         $this->price = 15;
-        $this->date = now()->format('Y-m-d');
+        $now = now(config('app.local_timezone'));
+        $this->date = $now->format('Y-m-d');
+        $this->time = $now->format('H:i');
         $this->isModalOpen = true;
     }
 
@@ -196,6 +222,7 @@ new class extends Component {
         }
 
         $this->appointmentId = $appointment->id;
+        $this->formPatientSearch = '';
         $this->patient_id = $appointment->patient_id;
         $this->doctor_id = $appointment->doctor_id;
         $this->date = \Carbon\Carbon::parse($appointment->date)->format('Y-m-d');
@@ -386,7 +413,9 @@ new class extends Component {
     <div class="hidden print:block mb-6 border-b pb-4">
         <h1 class="text-xl md:text-3xl font-bold text-gray-800">Reporte de Citas - Queremos Ocumare</h1>
         <p class="text-gray-600">
-            @if($filterFrom)
+            @if(trim($filterPatientSearch) !== '')
+                Paciente: "{{ $filterPatientSearch }}" (todas las fechas)
+            @elseif($filterFrom)
                 Desde: {{ \Carbon\Carbon::parse($filterFrom)->format('d/m/Y') }} hasta {{ date('d/m/Y') }}
             @elseif($filterDate)
                 Fecha: {{ \Carbon\Carbon::parse($filterDate)->format('d/m/Y') }}
@@ -403,6 +432,7 @@ new class extends Component {
 
     <div
         class="mb-6 flex flex-wrap items-center gap-3 bg-white p-3 rounded-lg shadow-sm border border-gray-100 print:hidden">
+        @if(trim($filterPatientSearch) === '')
         <div class="flex items-center gap-2 border-l pl-3">
             <span class="text-xs font-bold text-gray-200 uppercase whitespace-nowrap">Día:</span>
             <input type="date" wire:model.live="filterDate"
@@ -446,16 +476,20 @@ new class extends Component {
                 </select>
             </div>
         @endif
+        @endif
 
         <div class="flex items-center gap-2 border-l pl-3">
             <span class="text-xs font-bold text-gray-200 uppercase whitespace-nowrap">Paciente:</span>
-            <select wire:model.live="filterPatientId"
-                class="rounded-md border-gray-200 shadow-sm focus:border-indigo-300 focus:ring focus:ring-indigo-100 text-xs py-1">
-                <option value="">Todos</option>
-                @foreach($patients as $patient)
-                    <option value="{{ $patient->id }}">{{ $patient->name }}</option>
-                @endforeach
-            </select>
+            <div class="relative">
+                <input type="search" wire:model.live.debounce.300ms="filterPatientSearch" placeholder="Nombre o cédula"
+                    class="rounded-md border-gray-200 shadow-sm focus:border-indigo-300 focus:ring focus:ring-indigo-100 text-xs py-1 pl-7 w-44">
+                <svg class="w-3.5 h-3.5 text-gray-400 absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-4.35-4.35M17 11a6 6 0 11-12 0 6 6 0 0112 0z" />
+                </svg>
+            </div>
+            @if(trim($filterPatientSearch) !== '')
+                <span class="text-[11px] text-indigo-600 whitespace-nowrap">en todas las fechas</span>
+            @endif
         </div>
 
         @if(auth()->user()->role !== 'doctor')
@@ -487,7 +521,7 @@ new class extends Component {
 
         <div class="flex gap-2 ml-auto">
             <button
-                wire:click="$set('filterFrom', ''); $set('filterDate', '{{ date('Y-m-d') }}'); $set('filterMonth', '{{ date('m') }}'); $set('filterYear', '{{ date('Y') }}'); $set('filterStatus', ''); $set('filterPatientId', ''); $set('filterDoctorId', '')"
+                wire:click="$set('filterFrom', ''); $set('filterDate', '{{ date('Y-m-d') }}'); $set('filterMonth', '{{ date('m') }}'); $set('filterYear', '{{ date('Y') }}'); $set('filterStatus', ''); $set('filterPatientSearch', ''); $set('filterDoctorId', '')"
                 class="px-3 py-1 bg-gray-100 text-gray-600 rounded hover:bg-gray-200 transition text-xs font-bold">
                 Limpiar
             </button>
@@ -657,6 +691,11 @@ new class extends Component {
                         <div class="mt-4 space-y-4">
                             <div>
                                 <label class="block text-sm font-medium text-gray-700">Paciente</label>
+                                <input type="search" wire:model.live.debounce.300ms="formPatientSearch" placeholder="Buscar por nombre o cédula..."
+                                    class="mt-1 block w-full rounded-md border-gray-300 shadow-sm text-sm focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50">
+                                @if(trim($formPatientSearch) !== '' && $patients->isEmpty())
+                                    <p class="mt-1 text-xs text-red-600">Ningún paciente coincide con "{{ $formPatientSearch }}".</p>
+                                @endif
                                 <select wire:model="patient_id"
                                     class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50">
                                     <option value="">Seleccione Paciente</option>
@@ -722,7 +761,7 @@ new class extends Component {
                             <div class="grid grid-cols-2 gap-4">
                                 <div>
                                     <label class="block text-sm font-medium text-gray-700">Fecha</label>
-                                    <input type="date" wire:model="date" min="{{ date('Y-m-d') }}"
+                                    <input type="date" wire:model="date" min="{{ today(config('app.local_timezone'))->format('Y-m-d') }}"
                                         class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50">
                                     @error('date') <span class="text-red-500 text-xs">{{ $message }}</span> @enderror
                                 </div>

@@ -67,6 +67,9 @@ return [
 
     'timezone' => 'UTC',
 
+    // Zona horaria de la clínica, usada para valores por defecto de fecha/hora en formularios.
+    'local_timezone' => env('APP_LOCAL_TIMEZONE', 'America/Caracas'),
+
     /*
     |--------------------------------------------------------------------------
     | Application Locale Configuration

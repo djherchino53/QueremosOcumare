@@ -1,51 +1,46 @@
 <?php
 use Livewire\Volt\Component;
 use App\Models\Supply;
-use App\Models\Patient;
 use App\Models\SupplyMovement;
 use Illuminate\Support\Facades\Auth;
 
 new class extends Component {
-    public $name, $description, $quantity, $expiration_date;
+    // Catálogo: nombre y descripción. La existencia solo cambia con órdenes de entrada/salida y entregas a pacientes.
+    public $name, $description;
     public $supplyId;
     public $isModalOpen = false;
     public $isEditMode = false;
     public $search = '';
 
-    // Propiedades para Despacho a Paciente
-    public $isDispatchModalOpen = false;
-    public $dispatch_patient_id;
-    public $dispatch_quantity;
-    public $dispatch_description;
-    public $selectedSupply;
+    // Lotes del insumo seleccionado
+    public ?int $batchesSupplyId = null;
 
     public function with()
     {
         return [
-            'suppliesList' => Supply::whereLike('name', '%' . $this->search . '%')
-            ->orWhereLike('description', '%' . $this->search . '%')
-            ->get(),
-            'recentMovements' => SupplyMovement::with(['supply', 'patient', 'user'])->orderBy('date', 'desc')->latest()->take(10)->get(),
-            'patients' => Patient::orderBy('name')->get(),
+            'suppliesList' => Supply::withUsableQuantity()
+                ->where(fn ($q) => $q->whereLike('name', '%' . $this->search . '%')
+                    ->orWhereLike('description', '%' . $this->search . '%'))
+                ->orderBy('name')
+                ->get(),
+            'recentMovements' => SupplyMovement::with(['supply', 'patient', 'user', 'order', 'batch'])
+                ->orderBy('date', 'desc')->latest()->take(10)->get(),
+            'batchesSupply' => $this->batchesSupplyId
+                ? Supply::with('stockedBatches')->find($this->batchesSupplyId)
+                : null,
+            'canManage' => in_array(Auth::user()->role, ['super_admin', 'admin', 'pharmacist']),
         ];
     }
 
     public function rules()
     {
-        if ($this->isDispatchModalOpen) {
-            return [
-                'dispatch_patient_id' => 'required|exists:patients,id',
-                'dispatch_quantity' => 'required|integer|min:1|max:' . ($this->selectedSupply->quantity ?? 0),
-            ];
-        }
         return [
-            'name' => 'required|min:3',
-            'quantity' => 'required|integer|min:0',
-            'expiration_date' => 'required|date',
+            'name' => 'required|min:3|max:255',
+            'description' => 'nullable|string',
         ];
     }
 
-    // Ingresar insumos: admins y farmacia. Editar y eliminar: solo admins.
+    // Crear insumos: admins y farmacia. Editar y eliminar: solo admins.
     private function authorizeRoles(array $roles): void
     {
         abort_unless(in_array(Auth::user()->role, $roles), 403);
@@ -54,35 +49,25 @@ new class extends Component {
     public function openModal()
     {
         $this->authorizeRoles(['super_admin', 'admin', 'pharmacist']);
-        $this->reset(['name', 'description', 'quantity', 'expiration_date', 'supplyId', 'isEditMode']);
+        $this->reset(['name', 'description', 'supplyId', 'isEditMode']);
+        $this->resetValidation();
         $this->isModalOpen = true;
     }
 
     public function closeModal()
     {
         $this->isModalOpen = false;
-        $this->isDispatchModalOpen = false;
     }
 
     public function edit($id)
     {
         $this->authorizeRoles(['super_admin', 'admin']);
-        $supply = Supply::find($id);
+        $supply = Supply::findOrFail($id);
         $this->supplyId = $supply->id;
         $this->name = $supply->name;
         $this->description = $supply->description;
-        $this->quantity = $supply->quantity;
-        $this->expiration_date = $supply->expiration_date ? $supply->expiration_date->format('Y-m-d') : null;
         $this->isEditMode = true;
         $this->isModalOpen = true;
-    }
-
-    public function openDispatch($id)
-    {
-        $this->selectedSupply = Supply::find($id);
-        $this->supplyId = $id;
-        $this->reset(['dispatch_patient_id', 'dispatch_quantity', 'dispatch_description']);
-        $this->isDispatchModalOpen = true;
     }
 
     public function save()
@@ -90,69 +75,28 @@ new class extends Component {
         $this->authorizeRoles($this->isEditMode ? ['super_admin', 'admin'] : ['super_admin', 'admin', 'pharmacist']);
         $this->validate();
 
-        $data = [
-            'name' => $this->name,
-            'description' => $this->description,
-            'quantity' => $this->quantity,
-            'expiration_date' => $this->expiration_date,
-        ];
+        $data = ['name' => $this->name, 'description' => $this->description];
 
         if ($this->isEditMode) {
-            $supply = Supply::find($this->supplyId);
-            $diff = $this->quantity - $supply->quantity;
-            
-            $supply->update($data);
-
-            // Registrar movimiento de ajuste si cambió la cantidad
-            if ($diff != 0) {
-                SupplyMovement::create([
-                    'supply_id' => $supply->id,
-                    'type' => $diff > 0 ? 'in' : 'out',
-                    'quantity' => abs($diff),
-                    'reason' => 'Ajuste manual por edición',
-                    'user_id' => Auth::id(),
-                    'date' => now(),
-                ]);
-            }
+            Supply::findOrFail($this->supplyId)->update($data);
+            session()->flash('message', 'Insumo actualizado.');
         } else {
-            $supply = Supply::create($data);
-            // Registrar entrada inicial
-            SupplyMovement::create([
-                'supply_id' => $supply->id,
-                'type' => 'in',
-                'quantity' => $this->quantity,
-                'reason' => 'Entrada inicial',
-                'user_id' => Auth::id(),
-                'date' => now(),
-            ]);
+            // Se crea sin existencia: el stock se incorpora con una orden de entrada.
+            $supply = Supply::create($data + ['quantity' => 0]);
+            session()->flash('message', "Insumo \"{$supply->name}\" creado. Registra su existencia con una orden de entrada.");
         }
 
         $this->closeModal();
     }
 
-    public function saveDispatch()
+    public function showBatches(int $id)
     {
-        $this->validate();
+        $this->batchesSupplyId = $id;
+    }
 
-        $supply = Supply::find($this->supplyId);
-        
-        // Descontar stock
-        $supply->decrement('quantity', $this->dispatch_quantity);
-
-        // Registrar entrega
-        SupplyMovement::create([
-            'supply_id' => $supply->id,
-            'patient_id' => $this->dispatch_patient_id,
-            'type' => 'out',
-            'quantity' => $this->dispatch_quantity,
-            'reason' => 'Entrega a paciente',
-            'description' => $this->dispatch_description,
-            'user_id' => Auth::id(),
-            'date' => now(),
-        ]);
-
-        $this->closeModal();
-        session()->flash('message', 'Entrega registrada exitosamente.');
+    public function closeBatches()
+    {
+        $this->batchesSupplyId = null;
     }
 
     // Propiedades para ver detalles de movimiento
@@ -161,14 +105,22 @@ new class extends Component {
 
     public function viewMovement($id)
     {
-        $this->selectedMovement = SupplyMovement::with(['supply', 'patient', 'user'])->find($id);
+        $this->selectedMovement = SupplyMovement::with(['supply', 'patient', 'user', 'order', 'batch'])->find($id);
         $this->isViewMovementModalOpen = true;
     }
 
     public function delete($id)
     {
         $this->authorizeRoles(['super_admin', 'admin']);
-        Supply::find($id)->delete();
+        $supply = Supply::findOrFail($id);
+
+        // Un insumo con historial no se borra: se perdería la trazabilidad de entradas y salidas.
+        if ($supply->movements()->exists() || $supply->quantity > 0) {
+            session()->flash('error', "No se puede eliminar \"{$supply->name}\": tiene existencia o movimientos registrados.");
+            return;
+        }
+
+        $supply->delete();
     }
 };
 ?>
@@ -179,16 +131,29 @@ new class extends Component {
             {{ session('message') }}
         </div>
     @endif
+    @if (session()->has('error'))
+        <div class="mb-4 p-4 bg-red-100 border-l-4 border-red-500 text-red-700">
+            {{ session('error') }}
+        </div>
+    @endif
 
     <div class="flex flex-wrap justify-between items-center gap-3 mb-6">
         <h1 class="text-xl md:text-3xl font-bold text-gray-800">Control de Insumos - Farmacia</h1>
-        <div class="flex gap-2">
+        <div class="flex flex-wrap gap-2">
             <input wire:model.live="search" type="text" placeholder="Buscar insumo"
                 class="rounded-md border-gray-300 shadow-sm focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50">
-            @if(in_array(auth()->user()->role, ['super_admin', 'admin', 'pharmacist']))
+            @if($canManage)
+                <a href="{{ route('supply-orders.index', ['nueva' => 'in']) }}" wire:navigate
+                    class="bg-blue-600 text-white px-4 py-2 rounded-md hover:bg-blue-700 transition font-semibold">
+                    + Orden de entrada
+                </a>
+                <a href="{{ route('supply-orders.index', ['nueva' => 'out']) }}" wire:navigate
+                    class="bg-orange-600 text-white px-4 py-2 rounded-md hover:bg-orange-700 transition font-semibold">
+                    − Orden de salida
+                </a>
                 <button wire:click="openModal"
-                    class="bg-indigo-600 text-white px-4 py-2 rounded-md hover:bg-indigo-700 transition">
-                    Ingresar Insumo
+                    class="bg-white border border-gray-300 text-gray-700 px-4 py-2 rounded-md hover:bg-gray-50 transition">
+                    Nuevo insumo
                 </button>
             @endif
         </div>
@@ -199,8 +164,8 @@ new class extends Component {
             <thead class="bg-gray-50">
                 <tr>
                     <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Descripcion del Insumo</th>
-                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Cantidad</th>
-                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Fecha de Vencimiento</th>
+                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Existencia</th>
+                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Próximo vencimiento</th>
                     <th class="px-6 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Acciones</th>
                 </tr>
             </thead>
@@ -211,17 +176,18 @@ new class extends Component {
                             <div class="font-bold">{{ $supply->name }}</div>
                             <div class="text-xs text-gray-500">{{ Str::limit($supply->description, 30) }}</div>
                         </td>
-                        <td class="px-6 py-4 whitespace-nowrap text-sm {{ $supply->quantity < 10 ? 'text-red-600 font-bold' : 'text-gray-900' }}">
-                            @if($supply->quantity <> 0) 
-                                {{ $supply->quantity }}
+                        @php $usable = (int) $supply->usable_quantity; $expired = $supply->quantity - $usable; @endphp
+                        <td class="px-6 py-4 whitespace-nowrap text-sm {{ $usable < 10 ? 'text-red-600 font-bold' : 'text-gray-900' }}">
+                            <button wire:click="showBatches({{ $supply->id }})" class="hover:underline" title="Ver lotes">
+                                {{ $usable }}
+                            </button>
+                            @if($supply->quantity == 0)
+                                <span class="bg-red-100 text-red-800 text-xs px-2 rounded-full ml-2">Sin Existencia</span>
+                            @elseif($usable < 10)
+                                <span class="bg-red-100 text-red-800 text-xs px-2 rounded-full ml-2">Bajo</span>
                             @endif
-                            
-                            {{-- cantidad baja --}}
-                            
-                            @if($supply->quantity == 0) 
-                                <span class="bg-red-100 text-red-800 text-xs px-2 rounded-full absolute ml-2">Sin Existencia</span> 
-                            @elseif($supply->quantity < 10) 
-                                <span class="bg-red-100 text-red-800 text-xs px-2 rounded-full absolute ml-2">Bajo</span> 
+                            @if($expired > 0)
+                                <div class="text-xs font-semibold text-red-700">+ {{ $expired }} vencido(s) por desincorporar</div>
                             @endif
                         </td>
                         <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
@@ -230,28 +196,26 @@ new class extends Component {
                                     {{ $supply->expiration_date->format('d/m/Y') }}
                                 </div>
 
-                                @if($supply->expiration_date->isPast()) 
-                                    <span class="bg-red-100 text-red-800 text-xs px-2 rounded-full absolute ml-2">Vencido</span> 
+                                @if($supply->expiration_date->isPast())
+                                    <span class="bg-red-100 text-red-800 text-xs px-2 rounded-full absolute ml-2">Vencido</span>
                                 @endif
 
-                            @else 
-                            - 
+                            @else
+                            -
                             @endif
                         </td>
                         <td class="px-6 py-4 whitespace-nowrap text-right text-sm font-medium space-x-2">
-                            <button wire:click="openDispatch({{ $supply->id }})" 
-                                class="bg-green-100 text-green-700 px-3 py-1 rounded hover:bg-green-200 transition text-white hover:text-white" 
-                                style="background-color: #16a34a;">
-                                Entregar a Paciente
-                            </button>
+                            {{-- La entrega a pacientes se hace desde "Entrega de Medicamentos a Pacientes", con el récipe del médico. --}}
+                            <button wire:click="showBatches({{ $supply->id }})"
+                                class="text-xs font-semibold px-2 py-1 rounded border border-gray-300 text-gray-700 hover:bg-gray-50">Lotes</button>
                             @if(in_array(auth()->user()->role, ['super_admin', 'admin']))
                                 <button wire:click="edit({{ $supply->id }})" class="inline-flex items-center gap-1 text-indigo-600 hover:text-indigo-900">
                                     <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
                                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"></path>
                                     </svg>
                                 </button>
-                                <button wire:click="delete({{ $supply->id }})" 
-                                        wire:confirm="¿Estás seguro?" 
+                                <button wire:click="delete({{ $supply->id }})"
+                                        wire:confirm="¿Estás seguro?"
                                         class="inline-flex items-center gap-1 text-red-600 hover:text-red-900 p-2 -m-2 rounded-lg hover:bg-red-50"
                                         title="Eliminar">
                                     <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
@@ -301,6 +265,12 @@ new class extends Component {
                                 <div class="text-xs text-gray-500">{{ $movement->description }}</div>
                             @else
                                 <div class="text-gray-600 font-medium">{{ $movement->reason }}</div>
+                                @if($movement->order)
+                                    <a href="{{ route('supply-orders.print', $movement->order) }}" target="_blank" class="text-xs text-indigo-600 hover:underline">{{ $movement->order->folio() }}</a>
+                                @endif
+                            @endif
+                            @if($movement->batch)
+                                <div class="text-[11px] text-gray-400">{{ $movement->batch->label() }}</div>
                             @endif
                         </td>
                         <td class="px-6 py-4 whitespace-nowrap text-gray-500">{{ $movement->user->name }}</td>
@@ -376,7 +346,13 @@ new class extends Component {
                     <div class="bg-gray-50 p-4 rounded-lg mb-8">
                         <p class="text-gray-400 uppercase tracking-widest font-bold text-xs">Motivo / Razón</p>
                         <p class="text-gray-800">{{ $selectedMovement->reason }}</p>
+                        @if($selectedMovement->description)
+                            <p class="text-sm text-gray-600 mt-1">{{ $selectedMovement->description }}</p>
+                        @endif
                     </div>
+                    @endif
+                    @if($selectedMovement->batch)
+                        <p class="text-sm text-gray-600 -mt-6 mb-8">{{ $selectedMovement->batch->label() }}</p>
                     @endif
 
                     <div class="mt-12 flex justify-between gap-4 print:hidden">
@@ -403,7 +379,56 @@ new class extends Component {
     @endif
 
 
-    <!-- Modal Entrada/Edición -->
+    <!-- Modal Lotes -->
+    @if($batchesSupply)
+        <div class="fixed inset-0 z-50 overflow-y-auto">
+            <div class="flex items-center justify-center min-h-screen px-4">
+                <div class="fixed inset-0 bg-gray-500 bg-opacity-75" wire:click="closeBatches"></div>
+                <div class="relative bg-white rounded-lg shadow-xl w-full max-w-lg p-6">
+                    <h3 class="text-lg font-semibold text-gray-900">Lotes de {{ $batchesSupply->name }}</h3>
+                    <p class="text-sm text-gray-500 mb-4">Las entregas y salidas descuentan primero el lote que vence antes. Los vencidos no se entregan a pacientes.</p>
+                    @if($batchesSupply->stockedBatches->isEmpty())
+                        <p class="text-sm text-gray-400 italic">Sin existencia.</p>
+                    @else
+                        <table class="w-full text-sm">
+                            <thead>
+                                <tr class="text-left text-xs uppercase text-gray-500 border-b">
+                                    <th class="py-1 pr-2">Lote</th>
+                                    <th class="py-1 pr-2">Vencimiento</th>
+                                    <th class="py-1 pr-2 text-center">Cantidad</th>
+                                    <th class="py-1">Estado</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach($batchesSupply->stockedBatches as $batch)
+                                    @php $soon = $batch->expiration_date && !$batch->isExpired() && $batch->expiration_date->lte(today(config('app.local_timezone'))->addDays(30)); @endphp
+                                    <tr class="border-b border-gray-100">
+                                        <td class="py-1.5 pr-2">{{ $batch->lot_number ?: '—' }}</td>
+                                        <td class="py-1.5 pr-2">{{ $batch->expiration_date?->format('d/m/Y') ?? 'Sin vencimiento' }}</td>
+                                        <td class="py-1.5 pr-2 text-center font-semibold">{{ $batch->quantity }}</td>
+                                        <td class="py-1.5">
+                                            @if($batch->isExpired())
+                                                <span class="px-2 py-0.5 rounded-full text-xs font-bold bg-red-100 text-red-800">Vencido</span>
+                                            @elseif($soon)
+                                                <span class="px-2 py-0.5 rounded-full text-xs font-bold bg-orange-100 text-orange-800">Vence pronto</span>
+                                            @else
+                                                <span class="px-2 py-0.5 rounded-full text-xs font-bold bg-green-100 text-green-800">Vigente</span>
+                                            @endif
+                                        </td>
+                                    </tr>
+                                @endforeach
+                            </tbody>
+                        </table>
+                    @endif
+                    <div class="mt-5 text-right">
+                        <button wire:click="closeBatches" class="px-4 py-2 text-sm font-medium rounded-md border border-gray-300 text-gray-700 hover:bg-gray-50">Cerrar</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    @endif
+
+    <!-- Modal Nuevo / Editar insumo (solo catálogo) -->
     @if($isModalOpen)
         <div class="fixed inset-0 z-50 overflow-y-auto">
             <div class="flex items-end justify-center min-h-screen pt-4 px-4 pb-20 text-center sm:block sm:p-0">
@@ -411,8 +436,11 @@ new class extends Component {
                 <div class="inline-block align-bottom bg-white rounded-lg text-left overflow-hidden shadow-xl transform transition-all sm:my-8 sm:align-middle sm:max-w-lg sm:w-full">
                     <div class="bg-white px-4 pt-5 pb-4 sm:p-6 sm:pb-4">
                         <h3 class="text-lg leading-6 font-medium text-gray-900">
-                            {{ $isEditMode ? 'Ajustar Insumo' : 'Entrada de Insumo' }}
+                            {{ $isEditMode ? 'Editar Insumo' : 'Nuevo Insumo' }}
                         </h3>
+                        <p class="text-sm text-gray-500 mt-1">
+                            {{ $isEditMode ? 'La existencia no se edita aquí: cambia con órdenes de entrada/salida.' : 'Se crea sin existencia; luego registra una orden de entrada con su lote y vencimiento.' }}
+                        </p>
                         <div class="mt-4 space-y-4">
                             <div>
                                 <label class="block text-sm font-medium text-gray-700">Nombre</label>
@@ -423,70 +451,11 @@ new class extends Component {
                                 <label class="block text-sm font-medium text-gray-700">Descripción</label>
                                 <textarea wire:model="description" class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50"></textarea>
                             </div>
-                            <div class="grid grid-cols-2 gap-4">
-                                <div>
-                                    <label class="block text-sm font-medium text-gray-700">Cantidad</label>
-                                    <input type="number" wire:model="quantity" class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50">
-                                    @error('quantity') <span class="text-red-500 text-xs">{{ $message }}</span> @enderror
-                                </div>
-                                <div>
-                                    <label class="block text-sm font-medium text-gray-700">Fecha Vencimiento</label>
-                                    <input type="date" wire:model="expiration_date" class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50">
-                                    @error('expiration_date') <span class="text-red-500 text-xs">{{ $message }}</span> @enderror
-                                </div>
-                            </div>
                         </div>
                     </div>
                     <div class="bg-gray-50 px-4 py-3 sm:px-6 sm:flex sm:flex-row-reverse">
                         <button wire:click="save" type="button" class="w-full inline-flex justify-center rounded-md border border-transparent shadow-sm px-4 py-2 bg-indigo-600 text-base font-medium text-white hover:bg-indigo-700 sm:ml-3 sm:w-auto sm:text-sm">Guardar</button>
                         <button wire:click="closeModal" type="button" class="mt-3 w-full inline-flex justify-center rounded-md border border-gray-300 shadow-sm px-4 py-2 bg-white text-base font-medium text-gray-700 hover:bg-gray-50 sm:mt-0 sm:ml-3 sm:w-auto sm:text-sm">Cancelar</button>
-                    </div>
-                </div>
-            </div>
-        </div>
-    @endif
-
-    <!-- Modal Despacho a Paciente -->
-    @if($isDispatchModalOpen)
-        <div class="fixed inset-0 z-50 overflow-y-auto">
-            <div class="flex items-end justify-center min-h-screen pt-4 px-4 pb-20 text-center sm:block sm:p-0">
-                <div class="fixed inset-0 bg-gray-500 bg-opacity-75 transition-opacity" wire:click="closeModal"></div>
-                <div class="inline-block align-bottom bg-white rounded-lg text-left overflow-hidden shadow-xl transform transition-all sm:my-8 sm:align-middle sm:max-w-lg sm:w-full">
-                    <div class="bg-white px-4 pt-5 pb-4 sm:p-6 sm:pb-4">
-                        <h3 class="text-lg leading-6 font-medium text-gray-900 font-bold text-green-700">
-                            Constancia de Entrega a Paciente
-                        </h3>
-                        <p class="text-sm text-gray-500 mb-4">Insumo: <span class="font-bold text-gray-800">{{ $selectedSupply->name }}</span> (Stock disponible: {{ $selectedSupply->quantity }})</p>
-                        
-                        <div class="mt-4 space-y-4">
-                            <div>
-                                <label class="block text-sm font-medium text-gray-700">Paciente</label>
-                                <select wire:model="dispatch_patient_id" class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50">
-                                    <option value="">Seleccione un paciente</option>
-                                    @foreach($patients as $patient)
-                                        <option value="{{ $patient->id }}">{{ $patient->name }} - {{ $patient->dni }}</option>
-                                    @endforeach
-                                </select>
-                                @error('dispatch_patient_id') <span class="text-red-500 text-xs">{{ $message }}</span> @enderror
-                            </div>
-                            <div>
-                                <label class="block text-sm font-medium text-gray-700">Cantidad a Entregar</label>
-                                <input type="number" wire:model="dispatch_quantity" class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50">
-                                @error('dispatch_quantity') <span class="text-red-500 text-xs">{{ $message }}</span> @enderror
-                            </div>
-                            <div>
-                                <label class="block text-sm font-medium text-gray-700">Descripción de la Entrega (Observaciones)</label>
-                                <textarea wire:model="dispatch_description" rows="3" placeholder="Ej: Entrega mensual de medicamentos..." class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50"></textarea>
-                            </div>
-                        </div>
-                    </div>
-                    <div class="bg-gray-50 px-4 py-3 sm:px-6 sm:flex sm:flex-row-reverse border-t">
-                        <button wire:click="saveDispatch" type="button" class="w-full inline-flex justify-center rounded-md border border-transparent shadow-sm px-4 py-2 bg-green-600 text-base font-medium text-white hover:bg-green-700 sm:ml-3 sm:w-auto sm:text-sm transition animate-pulse" style="background-color: #16a34a;">
-                            Registrar Entrega
-                        </button>
-                        <button wire:click="closeModal" type="button" class="mt-3 w-full inline-flex justify-center rounded-md border border-gray-300 shadow-sm px-4 py-2 bg-white text-base font-medium text-gray-700 hover:bg-gray-50 sm:mt-0 sm:ml-3 sm:w-auto sm:text-sm">
-                            Cancelar
-                        </button>
                     </div>
                 </div>
             </div>
