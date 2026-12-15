@@ -10,6 +10,7 @@ new class extends Component {
     /** ['monday' => ['active' => bool, 'start' => 'HH:MM', 'end' => 'HH:MM'], ...] */
     public array $schedule = [];
     public $name, $email, $phone, $dni;
+    public $secondary_phone;
 
     public function mount(User $user = null)
     {
@@ -30,6 +31,7 @@ new class extends Component {
         $profile = DoctorProfile::firstOrCreate(['user_id' => $this->user->id]);
         $this->bio = $profile->bio;
         $this->professional_id = $profile->professional_id;
+        $this->secondary_phone = $profile->secondary_phone;
         $current = $profile->schedule();
         foreach (DoctorProfile::DAYS as $day => $label) {
             $this->schedule[$day] = [
@@ -58,10 +60,15 @@ new class extends Component {
             $messages["schedule.$day.end.date_format"] = "$label: la hora de cierre no es válida (use HH:MM).";
             $messages["schedule.$day.end.after"] = "$label: la hora de cierre debe ser posterior a la de inicio.";
         }
+        $rules['phone'] = \App\Support\Phone::rules();
+        $rules['secondary_phone'] = [...\App\Support\Phone::rules(), 'different:phone'];
+        $messages += \App\Support\Phone::messages('phone', 'El teléfono principal');
+        $messages += \App\Support\Phone::messages('secondary_phone', 'El teléfono secundario');
+        $messages['secondary_phone.different'] = 'El teléfono secundario debe ser distinto del principal.';
         $this->validate($rules, $messages);
 
         $this->user->update([
-            'phone' => $this->phone,
+            'phone' => filled($this->phone) ? $this->phone : null,
             'dni' => $this->dni,
         ]);
 
@@ -69,6 +76,7 @@ new class extends Component {
         $profile->update([
             'bio' => $this->bio,
             'professional_id' => $this->professional_id,
+            'secondary_phone' => filled($this->secondary_phone) ? $this->secondary_phone : null,
             ...DoctorProfile::scheduleAttributes($this->schedule),
         ]);
 
@@ -164,9 +172,18 @@ new class extends Component {
                         </div>
                         <div>
                             <label
-                                class="block text-[10px] font-bold text-gray-700 mb-1 tracking-tight uppercase">Teléfono</label>
-                            <input type="text" wire:model="phone"
-                                class="w-full rounded-xl border-gray-200 focus:ring-indigo-500 focus:border-indigo-500 shadow-sm text-sm">
+                                for="phone" class="block text-[10px] font-bold text-gray-700 mb-1 tracking-tight uppercase">Teléfono principal</label>
+                            <x-phone-input id="phone" wire:model="phone"
+                                class="w-full rounded-xl border-gray-200 focus:ring-indigo-500 focus:border-indigo-500 shadow-sm text-sm" />
+                            @error('phone') <p class="mt-1 text-xs text-red-600">{{ $message }}</p> @enderror
+                        </div>
+                        <div>
+                            <label for="secondary_phone"
+                                class="block text-[10px] font-bold text-gray-700 mb-1 tracking-tight uppercase">Teléfono secundario
+                                <span class="normal-case font-normal text-gray-400">(opcional)</span></label>
+                            <x-phone-input id="secondary_phone" wire:model="secondary_phone"
+                                class="w-full rounded-xl border-gray-200 focus:ring-indigo-500 focus:border-indigo-500 shadow-sm text-sm" />
+                            @error('secondary_phone') <p class="mt-1 text-xs text-red-600">{{ $message }}</p> @enderror
                         </div>
                         <div>
                             <label

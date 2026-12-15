@@ -461,6 +461,9 @@ new class extends Component {
                                 </td>
                                 <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-600 font-medium">
                                     {{ $doctor->phone ?? 'Sin registro' }}
+                                    @if($doctor->doctorProfile?->secondary_phone)
+                                        <span class="block text-xs text-gray-400">{{ $doctor->doctorProfile->secondary_phone }}</span>
+                                    @endif
                                 </td>
                                 <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
                                     <a href="mailto:{{ $doctor->email }}"

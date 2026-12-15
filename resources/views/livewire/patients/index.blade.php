@@ -26,7 +26,13 @@ new class extends Component {
             'name' => 'required|min:3',
             'dni' => ['required', Rule::unique('patients')->ignore($this->patientId)],
             'email' => 'nullable|email',
+            'phone' => \App\Support\Phone::rules(),
         ];
+    }
+
+    public function messages()
+    {
+        return \App\Support\Phone::messages('phone');
     }
 
     public function openModal()
@@ -64,7 +70,7 @@ new class extends Component {
         $data = [
             'name' => $this->name,
             'dni' => $this->dni,
-            'phone' => $this->phone,
+            'phone' => filled($this->phone) ? $this->phone : null,
             'address' => $this->address,
             'email' => $this->email,
         ];
@@ -190,9 +196,10 @@ new class extends Component {
                                     @error('dni') <span class="text-red-500 text-xs">{{ $message }}</span> @enderror
                                 </div>
                                 <div>
-                                    <label class="block text-sm font-medium text-gray-700">Teléfono</label>
-                                    <input type="text" wire:model="phone"
-                                        class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50">
+                                    <label for="patient-phone" class="block text-sm font-medium text-gray-700">Teléfono</label>
+                                    <x-phone-input id="patient-phone" wire:model="phone"
+                                        class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50" />
+                                    @error('phone') <span class="text-red-500 text-xs">{{ $message }}</span> @enderror
                                 </div>
                             </div>
                             <div>

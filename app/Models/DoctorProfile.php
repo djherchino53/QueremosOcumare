@@ -19,7 +19,7 @@ class DoctorProfile extends Model
     public const DEFAULT_START = '08:00';
     public const DEFAULT_END = '16:00';
 
-    protected $fillable = ['user_id', 'bio', 'professional_id', 'working_days', 'working_hours'];
+    protected $fillable = ['user_id', 'bio', 'professional_id', 'secondary_phone', 'working_days', 'working_hours'];
 
     protected $casts = [
         'working_days' => 'array',

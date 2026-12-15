@@ -32,6 +32,7 @@ new class extends Component {
             'password' => $this->isEditMode ? 'nullable|min:6' : 'required|min:6',
             'specialtyIds' => $this->role === 'doctor' ? ['required', 'array', 'min:1'] : ['nullable', 'array'],
             'specialtyIds.*' => ['integer', 'exists:medical_specialties,id'],
+            'phone' => \App\Support\Phone::rules(),
         ];
     }
 
@@ -41,7 +42,7 @@ new class extends Component {
             'specialtyIds.required' => 'Seleccione al menos una especialidad para el médico.',
             'specialtyIds.min' => 'Seleccione al menos una especialidad para el médico.',
             'specialtyIds.*.exists' => 'Una de las especialidades seleccionadas ya no existe; recargue la página.',
-        ];
+        ] + \App\Support\Phone::messages('phone');
     }
 
     public function updatedRole()
@@ -84,7 +85,7 @@ new class extends Component {
             'name' => $this->name,
             'email' => $this->email,
             'role' => $this->role,
-            'phone' => $this->phone,
+            'phone' => filled($this->phone) ? $this->phone : null,
             'dni' => $this->dni,
         ];
 
@@ -287,9 +288,10 @@ new class extends Component {
                             @endif
                             <div class="grid grid-cols-2 gap-4">
                                 <div>
-                                    <label class="block text-sm font-medium text-gray-700">Teléfono</label>
-                                    <input type="text" wire:model="phone"
-                                        class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50">
+                                    <label for="user-phone" class="block text-sm font-medium text-gray-700">Teléfono</label>
+                                    <x-phone-input id="user-phone" wire:model="phone"
+                                        class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50" />
+                                    @error('phone') <span class="text-red-500 text-xs">{{ $message }}</span> @enderror
                                 </div>
                                 <div>
                                     <label class="block text-sm font-medium text-gray-700">Cédula</label>
