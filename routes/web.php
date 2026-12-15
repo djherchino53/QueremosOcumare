@@ -40,6 +40,7 @@ Route::middleware(['auth'])->group(function () {
         Volt::route('/users', 'users.index')->name('users.index');
         Volt::route('/medical-specialties', 'medical-specialties.index')->name('medical-specialties.index');
         Volt::route('/medical-doctors', 'medical-doctors.index')->name('medical-doctors.index');
+        Volt::route('/consulting-rooms', 'consulting-rooms.index')->name('consulting-rooms.index');
         Volt::route('/cash', 'cash.index')->name('cash.index');
         Volt::route('/reports', 'reports.index')->name('reports.index');
     });

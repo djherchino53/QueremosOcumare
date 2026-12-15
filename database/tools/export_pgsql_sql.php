@@ -42,7 +42,7 @@ $dataTables = [
 ];
 
 // Migraciones que solo modifican datos y no tienen sentido en una base nueva.
-$dataOnlyMigrations = ['2026_02_12_000001_cleanup_unpaid_cash_movements'];
+$dataOnlyMigrations = ['2026_02_12_000001_cleanup_unpaid_cash_movements', '2026_12_15_000003_merge_contiguous_consulting_room_assignments'];
 
 $source = DB::connection(config('database.default'));
 

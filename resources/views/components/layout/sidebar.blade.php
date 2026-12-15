@@ -34,6 +34,10 @@ new class extends Component { };
                     class="flex items-center px-4 py-2 text-sm font-medium rounded-md hover:bg-indigo-50 hover:text-indigo-600 {{ request()->routeIs('medical-doctors.index') ? 'bg-indigo-50 text-indigo-600' : '' }}">
                     <span class="ml-2">Médicos</span>
                 </a>
+                <a href="{{ route('consulting-rooms.index') }}" wire:navigate
+                    class="flex items-center px-4 py-2 text-sm font-medium rounded-md hover:bg-indigo-50 hover:text-indigo-600 {{ request()->routeIs('consulting-rooms.*') ? 'bg-indigo-50 text-indigo-600' : '' }}">
+                    <span class="ml-2">Consultorios</span>
+                </a>
             @endif
 
             <a href="{{ route('patients.index') }}" wire:navigate

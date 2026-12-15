@@ -12,6 +12,7 @@
             'users' => 'Usuarios',
             'medical-specialties' => 'Especialidades',
             'medical-doctors' => 'Médicos',
+            'consulting-rooms' => 'Consultorios',
             'cash' => 'Caja',
             'reports' => 'Reportes',
             'supplies' => 'Insumos',

@@ -234,6 +234,26 @@ new class extends Component {
                         @endforeach
                     </div>
 
+                    @php
+                        $roomAssignments = $user->consultingRoomAssignments()->with('room')->get()
+                            ->sortBy(fn ($a) => array_search($a->day, array_keys(\App\Models\DoctorProfile::DAYS)) . $a->start_time);
+                    @endphp
+                    <div class="pt-4 border-t">
+                        <h4 class="text-[10px] font-bold text-gray-700 mb-2 tracking-tight uppercase">Consultorios asignados</h4>
+                        @forelse($roomAssignments as $ra)
+                            <p class="text-xs text-gray-700 py-0.5">
+                                <span class="font-semibold">{{ \App\Models\DoctorProfile::DAYS[$ra->day] ?? $ra->day }}</span>
+                                {{ $ra->start_time }}–{{ $ra->end_time }} ·
+                                <span class="text-indigo-700 font-semibold">{{ $ra->room?->name }}</span>
+                            </p>
+                        @empty
+                            <p class="text-xs text-gray-400">Sin consultorio asignado.</p>
+                        @endforelse
+                        @if(in_array(auth()->user()->role, ['super_admin', 'admin']))
+                            <a href="{{ route('consulting-rooms.index') }}" wire:navigate
+                                class="inline-block mt-2 text-xs font-bold text-indigo-600 hover:underline">Gestionar consultorios →</a>
+                        @endif
+                    </div>
                 </div>
 
                 <!-- Botón de Guardado -->

@@ -52,6 +52,11 @@ class User extends Authenticatable
         return $this->hasOne(DoctorProfile::class);
     }
 
+    public function consultingRoomAssignments()
+    {
+        return $this->hasMany(ConsultingRoomAssignment::class, 'doctor_id');
+    }
+
     /**
      * The attributes that should be hidden for serialization.
      *
