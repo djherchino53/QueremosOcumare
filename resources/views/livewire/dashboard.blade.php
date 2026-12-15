@@ -27,7 +27,7 @@ new class extends Component {
         // Estats Base
         $stats = [
             'total_patients' => Patient::count(),
-            'critical_supplies' => Supply::where('quantity', '<', 10)->orWhereDate('expiration_date', '<', now())->count(),
+            'critical_supplies' => Supply::whereColumn('quantity', '<=', 'min_stock')->orWhereDate('expiration_date', '<', now())->count(),
         ];
 
         // Query Base para Citas de Hoy

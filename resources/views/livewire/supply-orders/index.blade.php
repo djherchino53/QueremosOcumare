@@ -45,7 +45,7 @@ new class extends Component {
 
         return [
             'orders' => $orders,
-            'supplies' => $this->isFormOpen ? Supply::orderBy('name')->get(['id', 'name', 'quantity']) : collect(),
+            'supplies' => $this->isFormOpen ? Supply::orderBy('name')->get(['id', 'name', 'type', 'strength', 'strength_unit', 'quantity']) : collect(),
             // Lotes con existencia de los insumos elegidos, para escoger de cuál sale (opcional).
             'batchesBySupply' => $this->isFormOpen && $this->type === SupplyOrder::TYPE_OUT
                 ? SupplyBatch::whereIn('supply_id', $supplyIds)->where('quantity', '>', 0)
@@ -134,7 +134,22 @@ new class extends Component {
     public function save(RegisterSupplyOrder $register)
     {
         $this->authorizeManage();
+        $this->resetErrorBag();
         $this->validate();
+
+        // Los medicamentos entran siempre con su fecha de vencimiento.
+        if ($this->type === SupplyOrder::TYPE_IN) {
+            $medications = Supply::whereIn('id', collect($this->lines)->pluck('supply_id')->filter())
+                ->where('type', Supply::TYPE_MEDICATION)->pluck('name', 'id');
+            foreach ($this->lines as $i => $line) {
+                if (isset($medications[$line['supply_id']]) && blank($line['expiration_date'])) {
+                    $this->addError("lines.$i.expiration_date", "Indique el vencimiento: {$medications[$line['supply_id']]} es un medicamento.");
+                }
+            }
+            if ($this->getErrorBag()->isNotEmpty()) {
+                return;
+            }
+        }
 
         try {
             $order = $register([
@@ -308,7 +323,7 @@ new class extends Component {
                                             class="block w-full rounded-md border-gray-300 shadow-sm text-sm focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50">
                                             <option value="">Seleccione</option>
                                             @foreach($supplies as $supply)
-                                                <option value="{{ $supply->id }}">{{ $supply->name }}{{ $isEntry ? '' : ' (existencia: ' . $supply->quantity . ')' }}</option>
+                                                <option value="{{ $supply->id }}">{{ $supply->name }}{{ $supply->isMedication() && $supply->strengthLabel() && !str_contains(mb_strtolower($supply->name), mb_strtolower($supply->strengthLabel())) ? ' ' . $supply->strengthLabel() : '' }}{{ $isEntry ? '' : ' (existencia: ' . $supply->quantity . ')' }}</option>
                                             @endforeach
                                         </select>
                                         @error("lines.$i.supply_id") <span class="text-red-500 text-xs">{{ $message }}</span> @enderror

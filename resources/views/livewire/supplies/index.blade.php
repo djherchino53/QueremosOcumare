@@ -7,7 +7,11 @@ use Illuminate\Support\Facades\Auth;
 new class extends Component {
     // Catálogo: nombre y descripción. La existencia solo cambia con órdenes de entrada/salida y entregas a pacientes.
     public $name, $description;
+    public $type = '', $active_ingredient = '', $strength = '', $strength_unit = 'mg';
+    public $min_stock = 10;
     public $supplyId;
+    public $filterType = '';
+    public ?string $nextExpiration = null;
     public $isModalOpen = false;
     public $isEditMode = false;
     public $search = '';
@@ -20,7 +24,10 @@ new class extends Component {
         return [
             'suppliesList' => Supply::withUsableQuantity()
                 ->where(fn ($q) => $q->whereLike('name', '%' . $this->search . '%')
-                    ->orWhereLike('description', '%' . $this->search . '%'))
+                    ->orWhereLike('description', '%' . $this->search . '%')
+                    ->orWhereLike('active_ingredient', '%' . $this->search . '%'))
+                ->when($this->filterType === 'none', fn ($q) => $q->whereNull('type'))
+                ->when($this->filterType && $this->filterType !== 'none', fn ($q) => $q->where('type', $this->filterType))
                 ->orderBy('name')
                 ->get(),
             'recentMovements' => SupplyMovement::with(['supply', 'patient', 'user', 'order', 'batch'])
@@ -34,10 +41,45 @@ new class extends Component {
 
     public function rules()
     {
+        $isMedication = $this->type === Supply::TYPE_MEDICATION;
+
         return [
             'name' => 'required|min:3|max:255',
+            'type' => ['required', \Illuminate\Validation\Rule::in(array_keys(Supply::TYPES))],
+            'active_ingredient' => $isMedication ? ['required', 'string', 'min:2', 'max:255'] : ['nullable'],
+            'strength' => $isMedication ? ['required', 'numeric', 'gt:0', 'max:99999999'] : ['nullable'],
+            'strength_unit' => $isMedication ? ['required', \Illuminate\Validation\Rule::in(Supply::STRENGTH_UNITS)] : ['nullable'],
+            'min_stock' => ['required', 'integer', 'min:0', 'max:1000000'],
             'description' => 'nullable|string',
         ];
+    }
+
+    public function messages()
+    {
+        return [
+            'name.required' => 'Indique el nombre del insumo.',
+            'name.min' => 'El nombre debe tener al menos 3 caracteres.',
+            'type.required' => 'Seleccione el tipo de insumo.',
+            'type.in' => 'Seleccione un tipo de insumo válido.',
+            'active_ingredient.required' => 'Indique el principio activo del medicamento.',
+            'active_ingredient.min' => 'El principio activo debe tener al menos 2 caracteres.',
+            'active_ingredient.max' => 'El principio activo no puede pasar de 255 caracteres.',
+            'strength.required' => 'Indique la concentración del medicamento (por ejemplo 500).',
+            'strength.numeric' => 'La concentración debe ser un número (use punto para decimales, p. ej. 2.5).',
+            'strength.gt' => 'La concentración debe ser mayor que 0.',
+            'strength.max' => 'La concentración es demasiado grande.',
+            'strength_unit.required' => 'Seleccione la unidad (mg, ml...).',
+            'strength_unit.in' => 'Seleccione una unidad válida.',
+            'min_stock.required' => 'Indique el stock mínimo para reposición (0 si no aplica).',
+            'min_stock.integer' => 'El stock mínimo debe ser un número entero.',
+            'min_stock.min' => 'El stock mínimo no puede ser negativo.',
+            'min_stock.max' => 'El stock mínimo es demasiado grande.',
+        ];
+    }
+
+    public function updatedType()
+    {
+        $this->resetErrorBag(['active_ingredient', 'strength', 'strength_unit']);
     }
 
     // Crear insumos: admins y farmacia. Editar y eliminar: solo admins.
@@ -49,7 +91,7 @@ new class extends Component {
     public function openModal()
     {
         $this->authorizeRoles(['super_admin', 'admin', 'pharmacist']);
-        $this->reset(['name', 'description', 'supplyId', 'isEditMode']);
+        $this->reset(['name', 'description', 'supplyId', 'isEditMode', 'type', 'active_ingredient', 'strength', 'strength_unit', 'min_stock', 'nextExpiration']);
         $this->resetValidation();
         $this->isModalOpen = true;
     }
@@ -66,6 +108,13 @@ new class extends Component {
         $this->supplyId = $supply->id;
         $this->name = $supply->name;
         $this->description = $supply->description;
+        $this->type = $supply->type ?? '';
+        $this->active_ingredient = $supply->active_ingredient ?? '';
+        $this->strength = $supply->strength !== null ? rtrim(rtrim((string) $supply->strength, '0'), '.') : '';
+        $this->strength_unit = $supply->strength_unit ?: 'mg';
+        $this->min_stock = $supply->min_stock;
+        $this->nextExpiration = $supply->expiration_date?->format('d/m/Y');
+        $this->resetValidation();
         $this->isEditMode = true;
         $this->isModalOpen = true;
     }
@@ -75,7 +124,16 @@ new class extends Component {
         $this->authorizeRoles($this->isEditMode ? ['super_admin', 'admin'] : ['super_admin', 'admin', 'pharmacist']);
         $this->validate();
 
-        $data = ['name' => $this->name, 'description' => $this->description];
+        $isMedication = $this->type === Supply::TYPE_MEDICATION;
+        $data = [
+            'name' => trim($this->name),
+            'type' => $this->type,
+            'active_ingredient' => $isMedication ? trim($this->active_ingredient) : null,
+            'strength' => $isMedication ? $this->strength : null,
+            'strength_unit' => $isMedication ? $this->strength_unit : null,
+            'min_stock' => (int) $this->min_stock,
+            'description' => $this->description,
+        ];
 
         if ($this->isEditMode) {
             Supply::findOrFail($this->supplyId)->update($data);
@@ -140,8 +198,18 @@ new class extends Component {
     <div class="flex flex-wrap justify-between items-center gap-3 mb-6">
         <h1 class="text-xl md:text-3xl font-bold text-gray-800">Control de Insumos - Farmacia</h1>
         <div class="flex flex-wrap gap-2">
-            <input wire:model.live="search" type="text" placeholder="Buscar insumo"
+            <label for="supply-search" class="sr-only">Buscar insumo</label>
+            <input id="supply-search" wire:model.live="search" type="text" placeholder="Buscar insumo o principio activo"
                 class="rounded-md border-gray-300 shadow-sm focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50">
+            <label for="supply-type-filter" class="sr-only">Filtrar por tipo</label>
+            <select id="supply-type-filter" wire:model.live="filterType"
+                class="rounded-md border-gray-300 shadow-sm focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50">
+                <option value="">Todos los tipos</option>
+                @foreach(\App\Models\Supply::TYPES as $key => $label)
+                    <option value="{{ $key }}">{{ $label }}</option>
+                @endforeach
+                <option value="none">Sin clasificar</option>
+            </select>
             @if($canManage)
                 <a href="{{ route('supply-orders.index', ['nueva' => 'in']) }}" wire:navigate
                     class="bg-blue-600 text-white px-4 py-2 rounded-md hover:bg-blue-700 transition font-semibold">
@@ -174,18 +242,26 @@ new class extends Component {
                     <tr class="hover:bg-gray-50">
                         <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
                             <div class="font-bold">{{ $supply->name }}</div>
+                            @php
+                                $typeColors = ['medication' => 'bg-indigo-100 text-indigo-800', 'medical_supply' => 'bg-teal-100 text-teal-800', 'surgical_material' => 'bg-purple-100 text-purple-800', 'consumable' => 'bg-gray-100 text-gray-700'];
+                            @endphp
+                            <span class="inline-block mt-0.5 text-[10px] font-bold uppercase px-2 py-0.5 rounded-full {{ $typeColors[$supply->type] ?? 'bg-amber-100 text-amber-800' }}">{{ $supply->typeLabel() }}</span>
+                            @if($supply->isMedication())
+                                <div class="text-xs text-gray-600 mt-0.5">{{ $supply->active_ingredient }}@if($supply->strengthLabel()) · <span class="font-semibold">{{ $supply->strengthLabel() }}</span>@endif</div>
+                            @endif
                             <div class="text-xs text-gray-500">{{ Str::limit($supply->description, 30) }}</div>
                         </td>
-                        @php $usable = (int) $supply->usable_quantity; $expired = $supply->quantity - $usable; @endphp
-                        <td class="px-6 py-4 whitespace-nowrap text-sm {{ $usable < 10 ? 'text-red-600 font-bold' : 'text-gray-900' }}">
+                        @php $usable = (int) $supply->usable_quantity; $expired = $supply->quantity - $usable; $restock = $supply->needsRestock($usable); @endphp
+                        <td class="px-6 py-4 whitespace-nowrap text-sm {{ $restock ? 'text-red-600 font-bold' : 'text-gray-900' }}">
                             <button wire:click="showBatches({{ $supply->id }})" class="hover:underline" title="Ver lotes">
                                 {{ $usable }}
                             </button>
                             @if($supply->quantity == 0)
                                 <span class="bg-red-100 text-red-800 text-xs px-2 rounded-full ml-2">Sin Existencia</span>
-                            @elseif($usable < 10)
-                                <span class="bg-red-100 text-red-800 text-xs px-2 rounded-full ml-2">Bajo</span>
+                            @elseif($restock)
+                                <span class="bg-red-100 text-red-800 text-xs px-2 rounded-full ml-2">Reponer</span>
                             @endif
+                            <div class="text-[11px] font-normal text-gray-400">Mínimo: {{ $supply->min_stock }}</div>
                             @if($expired > 0)
                                 <div class="text-xs font-semibold text-red-700">+ {{ $expired }} vencido(s) por desincorporar</div>
                             @endif
@@ -443,10 +519,59 @@ new class extends Component {
                         </p>
                         <div class="mt-4 space-y-4">
                             <div>
-                                <label class="block text-sm font-medium text-gray-700">Nombre</label>
-                                <input type="text" wire:model="name" class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50">
+                                <label for="supply-name" class="block text-sm font-medium text-gray-700">Nombre</label>
+                                <input id="supply-name" type="text" wire:model="name" placeholder="Ej: Amoxicilina 500 mg cápsulas" class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50">
                                 @error('name') <span class="text-red-500 text-xs">{{ $message }}</span> @enderror
                             </div>
+                            <div>
+                                <label for="supply-type" class="block text-sm font-medium text-gray-700">Tipo</label>
+                                <select id="supply-type" wire:model.live="type" class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50">
+                                    <option value="">Seleccione…</option>
+                                    @foreach(\App\Models\Supply::TYPES as $key => $label)
+                                        <option value="{{ $key }}">{{ $label }}</option>
+                                    @endforeach
+                                </select>
+                                @error('type') <span class="text-red-500 text-xs">{{ $message }}</span> @enderror
+                            </div>
+                            @if($type === \App\Models\Supply::TYPE_MEDICATION)
+                                <div class="p-3 rounded-md bg-indigo-50 border border-indigo-100 space-y-3">
+                                    <div>
+                                        <label for="supply-ingredient" class="block text-sm font-medium text-gray-700">Principio activo</label>
+                                        <input id="supply-ingredient" type="text" wire:model="active_ingredient" placeholder="Ej: Amoxicilina" class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50">
+                                        @error('active_ingredient') <span class="text-red-500 text-xs">{{ $message }}</span> @enderror
+                                    </div>
+                                    <div class="grid grid-cols-3 gap-3">
+                                        <div class="col-span-2">
+                                            <label for="supply-strength" class="block text-sm font-medium text-gray-700">Concentración</label>
+                                            <input id="supply-strength" type="number" step="0.01" min="0" inputmode="decimal" wire:model="strength" placeholder="Ej: 500" class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50">
+                                        </div>
+                                        <div>
+                                            <label for="supply-unit" class="block text-sm font-medium text-gray-700">Unidad</label>
+                                            <select id="supply-unit" wire:model="strength_unit" class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50">
+                                                @foreach(\App\Models\Supply::STRENGTH_UNITS as $unit)
+                                                    <option value="{{ $unit }}">{{ $unit }}</option>
+                                                @endforeach
+                                            </select>
+                                        </div>
+                                    </div>
+                                    @error('strength') <span class="text-red-500 text-xs">{{ $message }}</span> @enderror
+                                    @error('strength_unit') <span class="text-red-500 text-xs">{{ $message }}</span> @enderror
+                                    <p class="text-xs text-indigo-700">Para medicamentos, la fecha de vencimiento es obligatoria en cada orden de entrada (por lote).</p>
+                                </div>
+                            @endif
+                            <div>
+                                <label for="supply-min" class="block text-sm font-medium text-gray-700">Stock mínimo para reposición</label>
+                                <input id="supply-min" type="number" min="0" step="1" wire:model="min_stock" class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50">
+                                <p class="text-xs text-gray-500 mt-1">Cuando la existencia útil llegue a esta cantidad, el insumo se marca "Reponer".</p>
+                                @error('min_stock') <span class="text-red-500 text-xs">{{ $message }}</span> @enderror
+                            </div>
+                            @if($isEditMode)
+                                <div class="text-sm text-gray-600">
+                                    <span class="font-medium text-gray-700">Próximo vencimiento:</span>
+                                    {{ $nextExpiration ?? 'Sin lotes con vencimiento' }}
+                                    <span class="block text-xs text-gray-400">El vencimiento se registra por lote en cada orden de entrada.</span>
+                                </div>
+                            @endif
                             <div>
                                 <label class="block text-sm font-medium text-gray-700">Descripción</label>
                                 <textarea wire:model="description" class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50"></textarea>

@@ -6,15 +6,59 @@ use Illuminate\Database\Eloquent\Model;
 
 class Supply extends Model
 {
+    public const TYPE_MEDICATION = 'medication';
+
+    public const TYPES = [
+        self::TYPE_MEDICATION => 'Medicamento',
+        'medical_supply' => 'Insumo médico',
+        'surgical_material' => 'Material quirúrgico',
+        'consumable' => 'Consumible',
+    ];
+
+    /** Unidades de la concentración de un medicamento. */
+    public const STRENGTH_UNITS = ['mg', 'ml', 'g', 'mcg', 'mg/ml', 'UI', '%'];
+
     /**
      * quantity y expiration_date son totales calculados desde los lotes (ver refreshTotals);
      * no se editan a mano: el stock cambia solo con órdenes de entrada/salida y entregas.
      */
-    protected $fillable = ['name', 'description', 'quantity', 'expiration_date'];
+    protected $fillable = [
+        'name', 'type', 'active_ingredient', 'strength', 'strength_unit',
+        'description', 'quantity', 'min_stock', 'expiration_date',
+    ];
 
     protected $casts = [
         'expiration_date' => 'date',
+        'strength' => 'decimal:2',
+        'min_stock' => 'integer',
     ];
+
+    public function isMedication(): bool
+    {
+        return $this->type === self::TYPE_MEDICATION;
+    }
+
+    public function typeLabel(): string
+    {
+        return self::TYPES[$this->type] ?? 'Sin clasificar';
+    }
+
+    /** "500 mg", "2,5 ml"; vacío si no tiene concentración. */
+    public function strengthLabel(): string
+    {
+        if ($this->strength === null || !$this->strength_unit) {
+            return '';
+        }
+        $amount = rtrim(rtrim(number_format((float) $this->strength, 2, ',', '.'), '0'), ',');
+
+        return "$amount {$this->strength_unit}";
+    }
+
+    /** ¿Hay que reponer? La existencia útil llegó al stock mínimo. */
+    public function needsRestock(?int $usableQuantity = null): bool
+    {
+        return ($usableQuantity ?? $this->quantity) <= $this->min_stock;
+    }
 
     public function movements()
     {

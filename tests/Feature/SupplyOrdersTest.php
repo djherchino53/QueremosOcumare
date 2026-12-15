@@ -231,6 +231,10 @@ class SupplyOrdersTest extends TestCase
             ->assertSee('vencido(s) por desincorporar')
             ->call('edit', $this->supply->id)
             ->set('name', 'Amoxicilina 500mg cápsulas')
+            ->set('type', 'medication')
+            ->set('active_ingredient', 'Amoxicilina')
+            ->set('strength', '500')
+            ->set('strength_unit', 'mg')
             ->call('save')
             ->assertHasNoErrors()
             // Con movimientos no se puede borrar.
@@ -242,7 +246,7 @@ class SupplyOrdersTest extends TestCase
 
         // Insumo nuevo: se crea sin existencia.
         Volt::actingAs($this->pharmacist)->test('supplies.index')
-            ->call('openModal')->set('name', 'Gasas estériles')->call('save')->assertHasNoErrors();
+            ->call('openModal')->set('name', 'Gasas estériles')->set('type', 'medical_supply')->call('save')->assertHasNoErrors();
         $this->assertSame(0, Supply::where('name', 'Gasas estériles')->value('quantity'));
     }
 }
