@@ -223,17 +223,75 @@ class PatientByCedulaTest extends TestCase
         $this->assertSame(['Ana Maria Perez Gomez', '1985-07-03'], [$p->name, $p->birth_date->toDateString()]);
     }
 
-    public function test_patients_form_scan_of_existing_opens_its_record(): void
+    public function test_patients_form_scan_of_existing_blocks_saving(): void
     {
         $ana = Patient::create(['name' => 'Ana Pérez', 'dni' => '12345678']);
 
-        Volt::actingAs($this->receptionist)->test('patients.index')
+        $form = Volt::actingAs($this->receptionist)->test('patients.index')
             ->call('openModal')
+            ->assertDontSeeHtml(self::PATIENT_SAVE_DISABLED)
             ->call('applyScan', self::SCAN)
+            ->assertSet('isEditMode', false)
+            ->assertSet('dni', 'V-12345678')
+            ->assertSee('Este paciente ya está registrado:')
+            ->assertSee('Ana Pérez (C.I. 12345678)')
+            ->assertSeeHtml(self::PATIENT_SAVE_DISABLED);
+
+        // Aunque se fuerce el guardado, no se crea un segundo registro.
+        $form->call('save')->assertHasErrors('dni');
+        $this->assertSame(1, Patient::count());
+
+        // "Abrir su ficha" lleva al registro existente, que sí se puede guardar.
+        $form->call('edit', $ana->id)
             ->assertSet('isEditMode', true)
             ->assertSet('patientId', $ana->id)
-            ->assertSet('first_names', 'Ana Pérez') // paciente anterior: nombre completo en "Nombres"
-            ->assertSee('Este paciente ya está registrado');
+            ->assertDontSee('Este paciente ya está registrado:')
+            ->assertDontSeeHtml(self::PATIENT_SAVE_DISABLED);
+    }
+
+    public function test_patients_form_typed_cedula_of_existing_blocks_saving_until_changed(): void
+    {
+        Patient::create(['name' => 'Ana Pérez', 'dni' => 'V-12345678']);
+        $luis = Patient::create(['name' => 'Luis Mora', 'dni' => 'V-20111222']);
+
+        Volt::actingAs($this->receptionist)->test('patients.index')
+            ->call('openModal')
+            ->set('dni', '12.345.678')
+            ->assertSee('Este paciente ya está registrado:')
+            ->assertSeeHtml(self::PATIENT_SAVE_DISABLED)
+            ->set('dni', 'V-30000000')
+            ->assertDontSee('Este paciente ya está registrado:')
+            ->assertDontSeeHtml(self::PATIENT_SAVE_DISABLED)
+            // Al editar a Luis, su propia cédula no cuenta como repetida; la de Ana sí.
+            ->call('edit', $luis->id)
+            ->assertDontSeeHtml(self::PATIENT_SAVE_DISABLED)
+            ->set('dni', 'V-12345678')
+            ->assertSeeHtml(self::PATIENT_SAVE_DISABLED);
+    }
+
+    private const PATIENT_SAVE_DISABLED = 'wire:click="save" type="button" disabled';
+
+    public function test_appointment_registration_with_existing_cedula_blocks_register_button(): void
+    {
+        $ana = Patient::create(['name' => 'Ana Pérez', 'dni' => 'V-12345678']);
+        $registerDisabled = 'wire:click="registerPatient" disabled';
+
+        $form = $this->quickForm()
+            ->set('patientQuery', '20111222')->call('findPatient')
+            ->assertSet('showNewPatient', true)
+            ->assertDontSeeHtml($registerDisabled)
+            // Se corrige la cédula a una que ya existe: el botón de registrar se desactiva.
+            ->set('newPatient.dni', 'V-12.345.678')
+            ->assertSee('Este paciente ya está registrado:')
+            ->assertSeeHtml($registerDisabled);
+
+        $form->call('registerPatient')->assertHasErrors('newPatient.dni');
+        $this->assertSame(1, Patient::count());
+
+        // "Usar este paciente" lo selecciona para la cita.
+        $form->call('selectPatient', $ana->id)
+            ->assertSet('patient_id', $ana->id)
+            ->assertSet('showNewPatient', false);
     }
 
     public function test_patients_form_rejects_duplicate_cedula_in_other_format(): void

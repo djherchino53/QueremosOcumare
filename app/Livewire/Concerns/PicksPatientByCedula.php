@@ -123,6 +123,11 @@ trait PicksPatientByCedula
     public function registerPatient(): void
     {
         $this->resetErrorBag();
+        // Lo primero: si la cédula ya está registrada no se registra de nuevo, falte lo que falte.
+        if ($existing = Patient::duplicateOf($this->newPatient['dni'] ?? null)) {
+            $this->addError('newPatient.dni', "Esa cédula ya está registrada a nombre de {$existing->name}.");
+            return;
+        }
         $letters = 'regex:/^[\pL\s\'.-]+$/u';
 
         $this->validate([
@@ -150,7 +155,7 @@ trait PicksPatientByCedula
             $this->addError('newPatient.dni', 'La cédula debe tener entre 5 y 9 números, con V o E delante (ej. V-12345678).');
             return;
         }
-        if ($existing = Patient::findByDni($dni)) {
+        if ($existing = Patient::duplicateOf($dni)) {
             $this->addError('newPatient.dni', "Esa cédula ya está registrada a nombre de {$existing->name}.");
             return;
         }

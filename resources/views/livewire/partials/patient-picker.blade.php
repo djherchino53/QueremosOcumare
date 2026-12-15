@@ -57,7 +57,7 @@
                 <div class="grid grid-cols-2 gap-3">
                     <div>
                         <label for="np-dni" class="block text-xs font-bold text-gray-700">Cédula</label>
-                        <input id="np-dni" type="text" wire:model="newPatient.dni" placeholder="V-12345678"
+                        <input id="np-dni" type="text" wire:model.live.debounce.500ms="newPatient.dni" placeholder="V-12345678"
                             class="mt-1 w-full rounded-md border-gray-300 shadow-sm text-sm focus:border-indigo-500 focus:ring-indigo-500">
                         @error('newPatient.dni') <p class="text-red-600 text-xs">{{ $message }}</p> @enderror
                     </div>
@@ -86,8 +86,19 @@
                         @error('newPatient.phone') <p class="text-red-600 text-xs">{{ $message }}</p> @enderror
                     </div>
                 </div>
-                <button type="button" wire:click="registerPatient"
-                    class="w-full px-3 py-2 rounded-md bg-amber-600 text-white text-sm font-bold hover:bg-amber-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-500">
+                @php $duplicate = \App\Models\Patient::duplicateOf($newPatient['dni'] ?? null); @endphp
+                @if($duplicate)
+                    <div id="np-duplicate-{{ $this->getId() }}" role="alert" class="flex flex-wrap items-center justify-between gap-2 p-2 rounded-md bg-red-50 border border-red-300">
+                        <p class="text-xs text-red-800">
+                            <span class="font-bold">Este paciente ya está registrado:</span> {{ $duplicate->name }} (C.I. {{ $duplicate->dni }}).
+                        </p>
+                        <button type="button" wire:click="selectPatient({{ $duplicate->id }})"
+                            class="text-xs font-bold text-red-700 underline hover:text-red-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500 rounded">Usar este paciente</button>
+                    </div>
+                @endif
+                <button type="button" wire:click="registerPatient" @disabled($duplicate)
+                    @if($duplicate) aria-describedby="np-duplicate-{{ $this->getId() }}" @endif
+                    class="w-full px-3 py-2 rounded-md bg-amber-600 text-white text-sm font-bold hover:bg-amber-700 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-amber-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-500">
                     Registrar paciente y continuar
                 </button>
             </div>

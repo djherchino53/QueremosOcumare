@@ -59,19 +59,18 @@ new class extends Component {
     {
         $data = CedulaParser::parse(mb_substr($text, 0, 5000));
 
-        $existing = $data['dni'] ? Patient::findByDni($data['dni']) : null;
-        if ($existing && $existing->id !== $this->patientId) {
-            $this->edit($existing->id);
-            $this->scanNotice = "Este paciente ya está registrado. Se abrió su ficha: verifique o complete sus datos.";
-            return;
-        }
-
         foreach (['dni', 'first_names', 'last_names', 'birth_date'] as $field) {
             if ($data[$field]) {
                 $this->{$field} = $data[$field];
             }
         }
         $this->resetErrorBag();
+
+        // Si la cédula ya está registrada, la alerta del formulario lo indica y no deja guardar.
+        if (Patient::duplicateOf($this->dni, $this->patientId)) {
+            $this->scanNotice = null;
+            return;
+        }
 
         $missing = array_keys(array_filter([
             'número de cédula' => !$data['dni'],
@@ -128,8 +127,7 @@ new class extends Component {
             $this->addError('dni', 'La cédula debe tener entre 5 y 9 números, con V o E delante (ej. V-12345678).');
             return;
         }
-        $existing = Patient::findByDni($dni);
-        if ($existing && $existing->id !== $this->patientId) {
+        if ($existing = Patient::duplicateOf($dni, $this->patientId)) {
             $this->addError('dni', "Esa cédula ya está registrada a nombre de {$existing->name}.");
             return;
         }
@@ -258,6 +256,17 @@ new class extends Component {
                                     <x-cedula-scan-button id="patient-cedula-photo" />
                                 </div>
                             @endunless
+                            @php $duplicate = \App\Models\Patient::duplicateOf($dni, $patientId); @endphp
+                            @if($duplicate)
+                                <div id="patient-duplicate" role="alert" class="flex flex-wrap items-center justify-between gap-2 p-3 rounded-md bg-red-50 border border-red-300">
+                                    <p class="text-sm text-red-800">
+                                        <span class="font-bold">Este paciente ya está registrado:</span>
+                                        {{ $duplicate->name }} (C.I. {{ $duplicate->dni }}). No se puede registrar de nuevo.
+                                    </p>
+                                    <button type="button" wire:click="edit({{ $duplicate->id }})"
+                                        class="text-xs font-bold text-red-700 underline hover:text-red-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500 rounded">Abrir su ficha</button>
+                                </div>
+                            @endif
                             @if($scanNotice)
                                 <p class="text-xs px-2 py-1.5 rounded bg-amber-50 text-amber-900 border border-amber-200" role="status">{{ $scanNotice }}</p>
                             @endif
@@ -278,7 +287,7 @@ new class extends Component {
                             <div class="grid grid-cols-2 gap-4">
                                 <div>
                                     <label for="patient-dni" class="block text-sm font-medium text-gray-700">Cédula</label>
-                                    <input id="patient-dni" type="text" wire:model="dni" placeholder="V-12345678"
+                                    <input id="patient-dni" type="text" wire:model.live.debounce.500ms="dni" placeholder="V-12345678"
                                         class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50">
                                     @error('dni') <span class="text-red-500 text-xs">{{ $message }}</span> @enderror
                                 </div>
@@ -310,8 +319,9 @@ new class extends Component {
                         </div>
                     </div>
                     <div class="bg-gray-50 px-4 py-3 sm:px-6 sm:flex sm:flex-row-reverse">
-                        <button wire:click="save" type="button"
-                            class="w-full inline-flex justify-center rounded-md border border-transparent shadow-sm px-4 py-2 bg-indigo-600 text-base font-medium text-white hover:bg-indigo-700 sm:ml-3 sm:w-auto sm:text-sm">
+                        <button wire:click="save" type="button" @disabled($duplicate)
+                            @if($duplicate) aria-describedby="patient-duplicate" title="Este paciente ya está registrado" @endif
+                            class="w-full inline-flex justify-center rounded-md border border-transparent shadow-sm px-4 py-2 bg-indigo-600 text-base font-medium text-white hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-indigo-600 sm:ml-3 sm:w-auto sm:text-sm">
                             Guardar
                         </button>
                         <button wire:click="closeModal" type="button"

@@ -40,6 +40,21 @@ class Patient extends Model
         )->first();
     }
 
+    /**
+     * Paciente ya registrado con esa cédula (escrita en cualquier formato), sin contar
+     * al que se está editando. Sirve para no registrar dos veces a la misma persona.
+     */
+    public static function duplicateOf(?string $dni, $ignoreId = null): ?self
+    {
+        $dni = \App\Support\CedulaParser::normalizeDni($dni);
+        if ($dni === null) {
+            return null;
+        }
+        $existing = static::findByDni($dni);
+
+        return $existing && $existing->id != $ignoreId ? $existing : null;
+    }
+
     public function age(): ?int
     {
         return $this->birth_date?->age;
