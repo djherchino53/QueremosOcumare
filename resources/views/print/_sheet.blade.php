@@ -15,7 +15,7 @@
             </div>
         </div>
         <div class="doc-title">
-            <h1>@if($isRecipe)<span class="rx">℞</span> @endif{{ $isRecipe ? 'Récipe' : ($document === 'constancia' ? ($history->certificate_type === 'rest' ? 'Reposo Médico' : 'Constancia Médica') : 'Informe Médico') }}</h1>
+            <h1>@if($isRecipe)<span class="rx">℞</span> @endif{{ $isRecipe ? 'Récipe' : match ($document) { 'constancia' => 'Constancia Médica', 'reposo' => 'Reposo Médico', default => 'Informe Médico' } }}</h1>
             @if($document === 'recipe-farmacia')
                 <span class="badge">Farmacia de la Fundación</span>
             @elseif($document === 'recipe-externo')
@@ -86,13 +86,13 @@
             </div>
         @endif
 
-    @else {{-- constancia / reposo --}}
+    @else {{-- constancia de asistencia / reposo médico --}}
         <div class="certificate">
             Quien suscribe, Dr(a). <strong>{{ $doctor->name }}</strong>@if($professionalId), Reg. Prof. {{ $professionalId }}@endif,
             hace constar que el(la) paciente <strong>{{ $patient->name }}</strong>@if($patient->dni), titular de la cédula de identidad
             <strong>{{ $patient->dni }}</strong>@endif, fue atendido(a) en consulta médica en {{ config('app.name') }}
             el día <strong>{{ $history->date->format('d/m/Y') }}</strong>.
-            @if($history->certificate_type === 'rest' && $history->rest_from && $history->rest_to)
+            @if($document === 'reposo' && $history->rest_from && $history->rest_to)
                 Por su condición de salud, amerita <strong>reposo médico por {{ $history->restDays() }} día(s)</strong>,
                 desde el <strong>{{ $history->rest_from->format('d/m/Y') }}</strong>
                 hasta el <strong>{{ $history->rest_to->format('d/m/Y') }}</strong>, ambos inclusive.

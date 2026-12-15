@@ -33,7 +33,9 @@ new class extends Component {
     public array $pendingTypes = [];
 
     // Constancia / reposo opcional
-    public $certificate_type = '';
+    // Constancia de asistencia y reposo médico: se puede marcar ninguna, una o ambas.
+    public bool $certificate_attendance = false;
+    public bool $certificate_rest = false;
     public $rest_from, $rest_to, $certificate_notes;
 
     // Tras guardar se ofrece imprimir los documentos
@@ -108,11 +110,30 @@ new class extends Component {
             'items.*.quantity' => 'required|integer|min:1',
             'pendingFiles.*' => 'file|max:10240|mimes:pdf,jpg,jpeg,png,webp,gif,bmp,dcm,doc,docx',
             'pendingTypes.*' => 'in:' . implode(',', array_keys(MedicalHistoryAttachment::TYPES)),
-            'certificate_type' => 'nullable|in:attendance,rest',
-            'rest_from' => 'required_if:certificate_type,rest|nullable|date',
-            'rest_to' => 'required_if:certificate_type,rest|nullable|date|after_or_equal:rest_from',
+            'certificate_attendance' => 'boolean',
+            'certificate_rest' => 'boolean',
+            // Las fechas solo cuentan si se marcó el reposo; si no, se ignoran (y no se guardan).
+            'rest_from' => $this->certificate_rest ? 'required_if_accepted:certificate_rest|date' : 'nullable',
+            'rest_to' => $this->certificate_rest ? 'required_if_accepted:certificate_rest|date|after_or_equal:rest_from' : 'nullable',
             'certificate_notes' => 'nullable|string',
         ];
+    }
+
+    protected function messages()
+    {
+        return [
+            'rest_from.required_if_accepted' => 'Indique desde qué día es el reposo.',
+            'rest_to.required_if_accepted' => 'Indique hasta qué día es el reposo.',
+            'rest_to.after_or_equal' => 'El fin del reposo no puede ser anterior a su inicio.',
+        ];
+    }
+
+    /** Al quitar el reposo, sus fechas dejan de ser obligatorias: se borran sus avisos. */
+    public function updatedCertificateRest($value): void
+    {
+        if (!$value) {
+            $this->resetErrorBag(['rest_from', 'rest_to']);
+        }
     }
 
     protected function validationAttributes()
@@ -133,7 +154,7 @@ new class extends Component {
     {
         $this->reset([
             'patient_id', 'formPatientSearch', 'diagnosis', 'treatment', 'notes', 'date', 'historyId', 'isEditMode',
-            'items', 'upload', 'pendingFiles', 'pendingTypes', 'certificate_type', 'rest_from', 'rest_to', 'certificate_notes',
+            'items', 'upload', 'pendingFiles', 'pendingTypes', 'certificate_attendance', 'certificate_rest', 'rest_from', 'rest_to', 'certificate_notes',
         ]);
         $this->resetValidation();
     }
@@ -173,7 +194,8 @@ new class extends Component {
         $this->treatment = $history->treatment;
         $this->notes = $history->notes;
         $this->date = $history->date->format('Y-m-d');
-        $this->certificate_type = $history->certificate_type ?? '';
+        $this->certificate_attendance = $history->hasAttendanceCertificate();
+        $this->certificate_rest = $history->hasRestCertificate();
         $this->rest_from = $history->rest_from?->format('Y-m-d');
         $this->rest_to = $history->rest_to?->format('Y-m-d');
         $this->certificate_notes = $history->certificate_notes;
@@ -277,10 +299,10 @@ new class extends Component {
             'treatment'  => $this->treatment,
             'notes'      => $this->notes,
             'date'       => $this->date,
-            'certificate_type' => $this->certificate_type ?: null,
-            'rest_from' => $this->certificate_type === 'rest' ? $this->rest_from : null,
-            'rest_to' => $this->certificate_type === 'rest' ? $this->rest_to : null,
-            'certificate_notes' => $this->certificate_type ? $this->certificate_notes : null,
+            'certificate_type' => MedicalHistory::certificateType($this->certificate_attendance, $this->certificate_rest),
+            'rest_from' => $this->certificate_rest ? $this->rest_from : null,
+            'rest_to' => $this->certificate_rest ? $this->rest_to : null,
+            'certificate_notes' => $this->certificate_attendance || $this->certificate_rest ? $this->certificate_notes : null,
         ];
 
         if ($this->isEditMode) {
@@ -482,8 +504,11 @@ new class extends Component {
                                 @if($history->attachments_count)
                                     <span class="px-1.5 py-0.5 text-[10px] font-semibold rounded bg-blue-50 text-blue-700 border border-blue-200">{{ $history->attachments_count }} examen(es)</span>
                                 @endif
-                                @if($history->certificate_type)
-                                    <span class="px-1.5 py-0.5 text-[10px] font-semibold rounded bg-amber-50 text-amber-700 border border-amber-200">{{ $history->certificate_type === 'rest' ? 'Reposo' : 'Constancia' }}</span>
+                                @if($history->hasAttendanceCertificate())
+                                    <span class="px-1.5 py-0.5 text-[10px] font-semibold rounded bg-amber-50 text-amber-700 border border-amber-200">Constancia</span>
+                                @endif
+                                @if($history->hasRestCertificate())
+                                    <span class="px-1.5 py-0.5 text-[10px] font-semibold rounded bg-amber-50 text-amber-700 border border-amber-200">Reposo</span>
                                 @endif
                             </div>
                         </td>
@@ -687,32 +712,41 @@ new class extends Component {
 
                             {{-- Constancia / reposo --}}
                             <div class="border border-gray-200 rounded-lg p-3">
-                                <label class="block text-sm font-semibold text-gray-700">Constancia o reposo médico (opcional)</label>
-                                <select wire:model.live="certificate_type"
-                                    class="mt-1 block w-full sm:w-1/2 rounded-md border-gray-300 shadow-sm text-sm focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50">
-                                    <option value="">No emitir</option>
-                                    <option value="attendance">Constancia de asistencia</option>
-                                    <option value="rest">Reposo médico</option>
-                                </select>
-                                @if($certificate_type === 'rest')
+                                <fieldset>
+                                    <legend class="block text-sm font-semibold text-gray-700">Constancia o reposo médico (opcional)</legend>
+                                    <p class="text-xs text-gray-500">Marque ninguna, una o ambas. Cada una se imprime como un documento aparte.</p>
+                                    <div class="mt-2 flex flex-wrap gap-x-6 gap-y-2">
+                                        <label class="inline-flex items-center gap-2 text-sm text-gray-700 cursor-pointer">
+                                            <input type="checkbox" wire:model.live="certificate_attendance"
+                                                class="rounded border-gray-300 text-indigo-600 focus:ring-indigo-500">
+                                            Constancia de asistencia
+                                        </label>
+                                        <label class="inline-flex items-center gap-2 text-sm text-gray-700 cursor-pointer">
+                                            <input type="checkbox" wire:model.live="certificate_rest"
+                                                class="rounded border-gray-300 text-indigo-600 focus:ring-indigo-500">
+                                            Reposo médico
+                                        </label>
+                                    </div>
+                                </fieldset>
+                                @if($certificate_rest)
                                     <div class="grid grid-cols-2 gap-3 mt-2">
                                         <div>
-                                            <label class="block text-xs font-medium text-gray-600">Desde</label>
-                                            <input type="date" wire:model="rest_from"
+                                            <label for="rest-from" class="block text-xs font-medium text-gray-600">Reposo desde</label>
+                                            <input id="rest-from" type="date" wire:model="rest_from"
                                                 class="mt-1 block w-full rounded-md border-gray-300 shadow-sm text-sm focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50">
                                             @error('rest_from') <span class="text-red-500 text-xs">{{ $message }}</span> @enderror
                                         </div>
                                         <div>
-                                            <label class="block text-xs font-medium text-gray-600">Hasta</label>
-                                            <input type="date" wire:model="rest_to"
+                                            <label for="rest-to" class="block text-xs font-medium text-gray-600">Reposo hasta</label>
+                                            <input id="rest-to" type="date" wire:model="rest_to"
                                                 class="mt-1 block w-full rounded-md border-gray-300 shadow-sm text-sm focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50">
                                             @error('rest_to') <span class="text-red-500 text-xs">{{ $message }}</span> @enderror
                                         </div>
                                     </div>
                                 @endif
-                                @if($certificate_type)
-                                    <label class="block text-xs font-medium text-gray-600 mt-2">Observaciones de la constancia</label>
-                                    <textarea wire:model="certificate_notes" rows="2"
+                                @if($certificate_attendance || $certificate_rest)
+                                    <label for="certificate-notes" class="block text-xs font-medium text-gray-600 mt-2">Observaciones (salen en la constancia y en el reposo)</label>
+                                    <textarea id="certificate-notes" wire:model="certificate_notes" rows="2"
                                         class="mt-1 block w-full rounded-md border-gray-300 shadow-sm text-sm focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50"></textarea>
                                 @endif
                             </div>
@@ -746,7 +780,8 @@ new class extends Component {
                 ['informe', 'Informe Médico', true, 'Siempre disponible'],
                 ['recipe-farmacia', 'Récipe Fundación', $printHistory->internal_items_count > 0, 'Sin medicamentos del inventario'],
                 ['recipe-externo', 'Récipe Externo', $printHistory->external_items_count > 0, 'Sin medicamentos externos'],
-                ['constancia', $printHistory->certificate_type === 'rest' ? 'Reposo Médico' : 'Constancia Médica', (bool) $printHistory->certificate_type, 'No se indicó constancia ni reposo'],
+                ['constancia', 'Constancia Médica', $printHistory->hasAttendanceCertificate(), 'No se indicó constancia ni reposo'],
+                ['reposo', 'Reposo Médico', $printHistory->hasRestCertificate(), 'No se indicó constancia ni reposo'],
             ];
             $availableKeys = collect($docs)->where(2, true)->pluck(0)->values();
             $printBase = route('medical-histories.print', [$printHistory, '__DOCS__']);
@@ -763,26 +798,35 @@ new class extends Component {
 
                     {{-- La cuadrícula refleja la posición de cada documento en la hoja --}}
                     <div class="grid grid-cols-2 border-2 border-gray-300 rounded-md overflow-hidden aspect-[8.5/11] max-h-80 mx-auto">
-                        @foreach($docs as $n => [$key, $label, $available, $reason])
-                            @if($available)
-                                <button type="button" @click="toggle('{{ $key }}')"
-                                    :class="selected.includes('{{ $key }}') ? 'bg-indigo-50 text-indigo-800' : 'bg-white text-gray-400'"
-                                    class="relative flex flex-col items-center justify-center gap-1 p-2 text-center border-dashed border-gray-300 transition {{ $n % 2 === 0 ? 'border-r' : '' }} {{ $n < 2 ? 'border-b' : '' }}">
-                                    <span class="absolute top-1.5 left-1.5 w-4 h-4 rounded border flex items-center justify-center text-[10px] font-bold"
-                                        :class="selected.includes('{{ $key }}') ? 'bg-indigo-600 border-indigo-600 text-white' : 'border-gray-300'">
-                                        <span x-show="selected.includes('{{ $key }}')">✓</span>
-                                    </span>
-                                    <span class="text-sm font-semibold">{{ $label }}</span>
-                                    <span class="text-[11px]" x-text="selected.includes('{{ $key }}') ? 'Se imprime' : 'En blanco'"></span>
-                                </button>
-                            @else
-                                <div class="flex flex-col items-center justify-center gap-1 p-2 text-center bg-gray-50 text-gray-300 border-dashed border-gray-300 {{ $n % 2 === 0 ? 'border-r' : '' }} {{ $n < 2 ? 'border-b' : '' }}">
-                                    <span class="text-sm font-semibold">{{ $label }}</span>
-                                    <span class="text-[11px]">{{ $reason }}</span>
-                                </div>
-                            @endif
+                        {{-- La constancia y el reposo comparten el 4.º cuadrante --}}
+                        @foreach([[$docs[0]], [$docs[1]], [$docs[2]], [$docs[3], $docs[4]]] as $n => $cell)
+                            @php $inCell = array_values(array_filter($cell, fn ($d) => $d[2])); @endphp
+                            <div class="flex flex-col min-h-0 {{ $n % 2 === 0 ? 'border-r' : '' }} {{ $n < 2 ? 'border-b' : '' }} border-dashed border-gray-300">
+                                @forelse($inCell as $i => [$key, $label])
+                                    <button type="button" @click="toggle('{{ $key }}')"
+                                        :aria-pressed="selected.includes('{{ $key }}').toString()"
+                                        :class="selected.includes('{{ $key }}') ? 'bg-indigo-50 text-indigo-800' : 'bg-white text-gray-400'"
+                                        class="relative flex-1 flex flex-col items-center justify-center gap-1 p-2 text-center transition focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 {{ $i > 0 ? 'border-t border-dashed border-gray-300' : '' }}">
+                                        <span class="absolute top-1.5 left-1.5 w-4 h-4 rounded border flex items-center justify-center text-[10px] font-bold"
+                                            :class="selected.includes('{{ $key }}') ? 'bg-indigo-600 border-indigo-600 text-white' : 'border-gray-300'">
+                                            <span x-show="selected.includes('{{ $key }}')">✓</span>
+                                        </span>
+                                        <span class="text-sm font-semibold">{{ $label }}</span>
+                                        <span class="text-[11px]" x-text="selected.includes('{{ $key }}') ? 'Se imprime' : 'En blanco'"></span>
+                                    </button>
+                                @empty
+                                    <div class="flex-1 flex flex-col items-center justify-center gap-1 p-2 text-center bg-gray-50 text-gray-300">
+                                        <span class="text-sm font-semibold">{{ count($cell) > 1 ? 'Constancia / Reposo' : $cell[0][1] }}</span>
+                                        <span class="text-[11px]">{{ $cell[0][3] }}</span>
+                                    </div>
+                                @endforelse
+                            </div>
                         @endforeach
                     </div>
+
+                    <p x-show="selected.includes('constancia') && selected.includes('reposo')" x-cloak class="mt-2 text-xs text-gray-500 text-center">
+                        La constancia y el reposo comparten el último cuadrante: el reposo sale en una segunda hoja.
+                    </p>
 
                     <div class="mt-5 flex justify-end gap-2">
                         <button wire:click="closePrint" class="px-4 py-2 text-sm font-medium rounded-md border border-gray-300 text-gray-700 hover:bg-gray-50">Cerrar</button>

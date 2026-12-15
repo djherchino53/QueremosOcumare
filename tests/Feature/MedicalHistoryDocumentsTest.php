@@ -49,7 +49,7 @@ class MedicalHistoryDocumentsTest extends TestCase
             ->set('items.1.name', 'Amoxicilina 500mg')
             ->set('uploadType', 'rx')
             ->set('upload', UploadedFile::fake()->create('torax.pdf', 200, 'application/pdf'))
-            ->set('certificate_type', 'rest')
+            ->set('certificate_rest', true)
             ->set('rest_from', '2026-11-26')
             ->set('rest_to', '2026-11-28')
             ->call('save')
@@ -104,8 +104,10 @@ class MedicalHistoryDocumentsTest extends TestCase
         $this->get(route('medical-histories.print', [$history, 'recipe-externo']))
             ->assertOk()->assertSee('Amoxicilina 500mg')->assertDontSee('Ibuprofeno 400mg');
 
-        $this->get(route('medical-histories.print', [$history, 'constancia']))
+        $this->get(route('medical-histories.print', [$history, 'reposo']))
             ->assertOk()->assertSee('Reposo Médico')->assertSee('3 día(s)');
+        // Solo se marcó el reposo: no hay constancia de asistencia que imprimir.
+        $this->get(route('medical-histories.print', [$history, 'constancia']))->assertNotFound();
     }
 
     public function test_print_all_includes_every_available_document(): void
@@ -115,15 +117,15 @@ class MedicalHistoryDocumentsTest extends TestCase
         // Los 4 documentos en sus cuadrantes, en orden fijo.
         $this->actingAs($this->doctor)->get(route('medical-histories.print', [$history, 'todos']))
             ->assertOk()
-            ->assertSeeInOrder(['data-doc="informe"', 'data-doc="recipe-farmacia"', 'data-doc="recipe-externo"', 'data-doc="constancia"'], false)
+            ->assertSeeInOrder(['data-doc="informe"', 'data-doc="recipe-farmacia"', 'data-doc="recipe-externo"', 'data-doc="reposo"'], false)
             ->assertSee('Faringitis aguda')
             ->assertSee('Amoxicilina 500mg')
             ->assertSee('3 día(s)');
 
-        // Selección: solo informe y constancia; los récipes quedan en blanco.
-        $this->get(route('medical-histories.print', [$history, 'constancia,informe']))
+        // Selección: solo informe y reposo; los récipes quedan en blanco.
+        $this->get(route('medical-histories.print', [$history, 'reposo,informe']))
             ->assertOk()
-            ->assertSeeInOrder(['data-doc="informe"', 'data-doc="constancia"'], false)
+            ->assertSeeInOrder(['data-doc="informe"', 'data-doc="reposo"'], false)
             ->assertDontSee('data-doc="recipe-farmacia"', false)
             ->assertDontSee('Farmacia Externa');
 
@@ -133,8 +135,8 @@ class MedicalHistoryDocumentsTest extends TestCase
         $history->externalItems()->delete();
         $history->update(['certificate_type' => null]);
         $this->get(route('medical-histories.print', [$history, 'todos']))
-            ->assertOk()->assertSee('data-doc="recipe-farmacia"', false)->assertDontSee('data-doc="constancia"', false);
-        $this->get(route('medical-histories.print', [$history, 'constancia']))->assertNotFound();
+            ->assertOk()->assertSee('data-doc="recipe-farmacia"', false)->assertDontSee('data-doc="constancia"', false)->assertDontSee('data-doc="reposo"', false);
+        $this->get(route('medical-histories.print', [$history, 'reposo']))->assertNotFound();
 
         $pharmacist = User::factory()->create(['role' => 'pharmacist']);
         $this->actingAs($pharmacist)->get(route('medical-histories.print', [$history, 'todos']))->assertForbidden();
@@ -239,5 +241,130 @@ class MedicalHistoryDocumentsTest extends TestCase
 
         $this->assertSame(1, $history->prescriptionItems()->count());
         $this->assertNotNull($history->prescriptionItems()->first()->delivered_at);
+    }
+
+    // ---------- Constancia y reposo: ninguna, una o ambas ----------
+
+    private function historyForm()
+    {
+        return Volt::actingAs($this->doctor)->test('medical-histories.index')
+            ->call('openModal')
+            ->set('patient_id', $this->patient->id)
+            ->set('diagnosis', 'Faringitis aguda')
+            ->set('treatment', 'Reposo e hidratación');
+    }
+
+    public function test_certificates_can_be_none_one_or_both(): void
+    {
+        $cases = [
+            [false, false, null],
+            [true, false, MedicalHistory::CERTIFICATE_ATTENDANCE],
+            [false, true, MedicalHistory::CERTIFICATE_REST],
+            [true, true, MedicalHistory::CERTIFICATE_BOTH],
+        ];
+
+        foreach ($cases as [$attendance, $rest, $expected]) {
+            $form = $this->historyForm()
+                ->set('certificate_attendance', $attendance)
+                ->set('certificate_rest', $rest);
+            if ($rest) {
+                $form->set('rest_from', '2026-11-26')->set('rest_to', '2026-11-27');
+            }
+            $form->set('certificate_notes', 'Evitar esfuerzo')->call('save')->assertHasNoErrors();
+
+            $history = MedicalHistory::latest('id')->first();
+            $this->assertSame($expected, $history->certificate_type);
+            $this->assertSame($attendance, $history->hasAttendanceCertificate());
+            $this->assertSame($rest, $history->hasRestCertificate());
+            // Sin reposo no quedan fechas; sin ninguna, tampoco observaciones.
+            $this->assertSame($rest ? '2026-11-26' : null, $history->rest_from?->toDateString());
+            $this->assertSame($attendance || $rest ? 'Evitar esfuerzo' : null, $history->certificate_notes);
+        }
+    }
+
+    public function test_rest_needs_its_dates_and_unchecking_it_clears_the_warning(): void
+    {
+        $this->historyForm()
+            ->set('certificate_attendance', true)
+            ->set('certificate_rest', true)
+            ->call('save')
+            ->assertHasErrors(['rest_from' => 'required_if_accepted', 'rest_to' => 'required_if_accepted'])
+            ->assertSee('Indique desde qué día es el reposo.')
+            ->set('rest_from', '2026-11-28')->set('rest_to', '2026-11-26')
+            ->call('save')
+            ->assertHasErrors(['rest_to' => 'after_or_equal'])
+            ->assertSee('El fin del reposo no puede ser anterior a su inicio.')
+            // Se desmarca el reposo: el aviso se va y se guarda solo la constancia.
+            ->set('certificate_rest', false)
+            ->assertHasNoErrors()
+            ->call('save')
+            ->assertHasNoErrors();
+
+        $history = MedicalHistory::latest('id')->first();
+        $this->assertSame(MedicalHistory::CERTIFICATE_ATTENDANCE, $history->certificate_type);
+        $this->assertNull($history->rest_from);
+    }
+
+    public function test_editing_loads_both_checkboxes_and_can_drop_one(): void
+    {
+        $history = MedicalHistory::create([
+            'patient_id' => $this->patient->id, 'doctor_id' => $this->doctor->id, 'date' => '2026-11-26',
+            'diagnosis' => 'Faringitis', 'treatment' => 'Hidratación',
+            'certificate_type' => MedicalHistory::CERTIFICATE_BOTH, 'rest_from' => '2026-11-26', 'rest_to' => '2026-11-27',
+        ]);
+
+        Volt::actingAs($this->doctor)->test('medical-histories.index')
+            ->call('edit', $history->id)
+            ->assertSet('certificate_attendance', true)
+            ->assertSet('certificate_rest', true)
+            ->assertSet('rest_from', '2026-11-26')
+            ->set('certificate_attendance', false)
+            ->call('save')
+            ->assertHasNoErrors();
+
+        $this->assertSame(MedicalHistory::CERTIFICATE_REST, $history->fresh()->certificate_type);
+    }
+
+    public function test_both_print_as_separate_documents_with_rest_on_a_second_sheet(): void
+    {
+        $history = MedicalHistory::create([
+            'patient_id' => $this->patient->id, 'doctor_id' => $this->doctor->id, 'date' => '2026-11-26',
+            'diagnosis' => 'Faringitis', 'treatment' => 'Hidratación',
+            'certificate_type' => MedicalHistory::CERTIFICATE_BOTH, 'rest_from' => '2026-11-26', 'rest_to' => '2026-11-28',
+        ]);
+
+        $page = $this->actingAs($this->doctor)->get(route('medical-histories.print', [$history, 'todos']))
+            ->assertOk()
+            ->assertSeeInOrder(['data-doc="informe"', 'data-doc="constancia"', 'data-doc="reposo"'], false)
+            ->assertSee('Constancia Médica')
+            ->assertSee('Reposo Médico')
+            ->getContent();
+        $this->assertSame(2, substr_count($page, '<div class="page">'));
+        // El texto del reposo va solo en su documento, no en la constancia.
+        $this->assertSame(1, substr_count($page, '3 día(s)'));
+
+        // Uno solo: una hoja, en el 4.º cuadrante.
+        foreach (['constancia', 'reposo'] as $doc) {
+            $single = $this->get(route('medical-histories.print', [$history, $doc]))->assertOk()->getContent();
+            $this->assertSame(1, substr_count($single, '<div class="page">'));
+            $this->assertStringContainsString('data-doc="' . $doc . '"', $single);
+        }
+    }
+
+    public function test_history_list_and_print_dialog_show_each_certificate(): void
+    {
+        $history = MedicalHistory::create([
+            'patient_id' => $this->patient->id, 'doctor_id' => $this->doctor->id, 'date' => today()->toDateString(),
+            'diagnosis' => 'Faringitis', 'treatment' => 'Hidratación',
+            'certificate_type' => MedicalHistory::CERTIFICATE_BOTH, 'rest_from' => '2026-11-26', 'rest_to' => '2026-11-28',
+        ]);
+
+        Volt::actingAs($this->doctor)->test('medical-histories.index')
+            ->set('printHistoryId', $history->id)
+            ->assertSeeHtml('>Constancia</span>')
+            ->assertSeeHtml('>Reposo</span>')
+            ->assertSeeHtml("toggle('constancia')")
+            ->assertSeeHtml("toggle('reposo')")
+            ->assertSee('el reposo sale en una segunda hoja');
     }
 }

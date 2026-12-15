@@ -5,7 +5,12 @@
     $professionalId = $doctor->doctorProfile?->professional_id;
     $folio = str_pad($history->id, 6, '0', STR_PAD_LEFT);
     // Posición fija de cada documento en la hoja: 1 arriba-izq, 2 arriba-der, 3 abajo-izq, 4 abajo-der.
-    $quadrants = ['informe', 'recipe-farmacia', 'recipe-externo', 'constancia'];
+    // La constancia y el reposo comparten el 4.º cuadrante; si van los dos, el reposo pasa a una segunda hoja.
+    $both = isset($sheets['constancia'], $sheets['reposo']);
+    $pages = [['informe', 'recipe-farmacia', 'recipe-externo', isset($sheets['constancia']) ? 'constancia' : 'reposo']];
+    if ($both) {
+        $pages[] = ['reposo', null, null, null];
+    }
 @endphp
 <!doctype html>
 <html lang="es">
@@ -80,7 +85,8 @@
 
         @media print {
             body { background: #fff; }
-            .page { margin: 0; box-shadow: none; }
+            .page { margin: 0; box-shadow: none; break-after: page; }
+            .page:last-of-type { break-after: auto; }
             .toolbar, .overflow-warning { display: none !important; }
         }
     </style>
@@ -92,22 +98,24 @@
 </div>
 <div class="overflow-warning" id="overflow-warning"></div>
 
+@foreach($pages as $quadrants)
 <div class="page">
     @foreach($quadrants as $document)
         <div class="quadrant">
-            @isset($sheets[$document])
+            @if($document && isset($sheets[$document]))
                 @include('print._sheet', ['document' => $document, 'items' => $sheets[$document]['items']])
-            @endisset
+            @endif
         </div>
     @endforeach
 </div>
+@endforeach
 
 <script>
     // Reduce la letra de cada cuadrante hasta que su contenido quepa; avisa si ni así cabe.
     (function () {
         const MAX = 9.5, MIN = 6.5, STEP = 0.25;
         const names = { 'informe': 'Informe Médico', 'recipe-farmacia': 'Récipe de la fundación',
-                        'recipe-externo': 'Récipe externo', 'constancia': 'Constancia' };
+                        'recipe-externo': 'Récipe externo', 'constancia': 'Constancia', 'reposo': 'Reposo' };
         const tooLong = [];
 
         document.querySelectorAll('.quadrant .doc').forEach(function (doc) {

@@ -14,6 +14,7 @@ class MedicalHistoryDocumentController extends Controller
         'recipe-farmacia' => 'Récipe - Farmacia de la Fundación',
         'recipe-externo' => 'Récipe - Farmacia Externa',
         'constancia' => 'Constancia Médica',
+        'reposo' => 'Reposo Médico',
     ];
 
     /**
@@ -43,7 +44,8 @@ class MedicalHistoryDocumentController extends Controller
     }
 
     /**
-     * Documentos que aplican a la historia: los récipes solo si tienen medicamentos y la constancia solo si se indicó.
+     * Documentos que aplican a la historia: los récipes solo si tienen medicamentos; la constancia
+     * y el reposo solo si el médico los marcó (puede ser uno, ambos o ninguno).
      */
     private function availableSheets(MedicalHistory $history): array
     {
@@ -54,7 +56,8 @@ class MedicalHistoryDocumentController extends Controller
             'informe' => true,
             'recipe-farmacia' => $internal->isNotEmpty(),
             'recipe-externo' => $external->isNotEmpty(),
-            'constancia' => (bool) $history->certificate_type,
+            'constancia' => $history->hasAttendanceCertificate(),
+            'reposo' => $history->hasRestCertificate(),
         ])->filter()->map(fn ($_, $document) => [
             'document' => $document,
             'items' => match ($document) {

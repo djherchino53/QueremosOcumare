@@ -8,6 +8,8 @@ class MedicalHistory extends Model
 {
     public const CERTIFICATE_ATTENDANCE = 'attendance';
     public const CERTIFICATE_REST = 'rest';
+    /** Constancia de asistencia y reposo, como dos documentos separados. */
+    public const CERTIFICATE_BOTH = 'both';
 
     protected $fillable = [
         'patient_id',
@@ -91,6 +93,27 @@ class MedicalHistory extends Model
     {
         return in_array($user->role, ['super_admin', 'admin'])
             || ($user->role === 'doctor' && $this->doctor_id === $user->id);
+    }
+
+    /** Valor de certificate_type según lo que marcó el médico (ninguna, una o ambas). */
+    public static function certificateType(bool $attendance, bool $rest): ?string
+    {
+        return match (true) {
+            $attendance && $rest => self::CERTIFICATE_BOTH,
+            $attendance => self::CERTIFICATE_ATTENDANCE,
+            $rest => self::CERTIFICATE_REST,
+            default => null,
+        };
+    }
+
+    public function hasAttendanceCertificate(): bool
+    {
+        return in_array($this->certificate_type, [self::CERTIFICATE_ATTENDANCE, self::CERTIFICATE_BOTH], true);
+    }
+
+    public function hasRestCertificate(): bool
+    {
+        return in_array($this->certificate_type, [self::CERTIFICATE_REST, self::CERTIFICATE_BOTH], true);
     }
 
     public function restDays(): ?int
