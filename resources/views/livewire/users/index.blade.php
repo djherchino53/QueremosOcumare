@@ -1,6 +1,8 @@
 <?php
 use Livewire\Volt\Component;
 use App\Models\User;
+use App\Models\DoctorProfile;
+use App\Models\MedicalSpecialty;
 use Illuminate\Validation\Rule;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
@@ -9,12 +11,16 @@ new class extends Component {
     public $users;
     public $name, $email, $password, $role = 'staff', $phone, $dni;
     public $userId;
+    public $specialtyIds = [];
     public $isModalOpen = false;
     public $isEditMode = false;
 
     public function with()
     {
-        return ['usersList' => User::all()];
+        return [
+            'usersList' => User::all(),
+            'allSpecialties' => MedicalSpecialty::orderBy('name')->get(),
+        ];
     }
 
     public function rules()
@@ -24,12 +30,29 @@ new class extends Component {
             'email' => ['required', 'email', Rule::unique('users')->ignore($this->userId)],
             'role' => 'required',
             'password' => $this->isEditMode ? 'nullable|min:6' : 'required|min:6',
+            'specialtyIds' => $this->role === 'doctor' ? ['required', 'array', 'min:1'] : ['nullable', 'array'],
+            'specialtyIds.*' => ['integer', 'exists:medical_specialties,id'],
         ];
+    }
+
+    public function messages()
+    {
+        return [
+            'specialtyIds.required' => 'Seleccione al menos una especialidad para el médico.',
+            'specialtyIds.min' => 'Seleccione al menos una especialidad para el médico.',
+            'specialtyIds.*.exists' => 'Una de las especialidades seleccionadas ya no existe; recargue la página.',
+        ];
+    }
+
+    public function updatedRole()
+    {
+        $this->resetErrorBag('specialtyIds');
     }
 
     public function openModal()
     {
-        $this->reset(['name', 'email', 'password', 'role', 'phone', 'dni', 'userId', 'isEditMode']);
+        $this->resetErrorBag();
+        $this->reset(['name', 'email', 'password', 'role', 'phone', 'dni', 'userId', 'isEditMode', 'specialtyIds']);
         $this->isModalOpen = true;
     }
 
@@ -47,6 +70,8 @@ new class extends Component {
         $this->role = $user->role;
         $this->phone = $user->phone;
         $this->dni = $user->dni;
+        $this->specialtyIds = $user->specialties()->pluck('medical_specialties.id')->map(fn ($id) => (string) $id)->all();
+        $this->resetErrorBag();
         $this->isEditMode = true;
         $this->isModalOpen = true;
     }
@@ -67,11 +92,20 @@ new class extends Component {
             $data['password'] = Hash::make($this->password);
         }
 
-        if ($this->isEditMode) {
-            User::find($this->userId)->update($data);
-        } else {
-            User::create($data);
-        }
+        DB::transaction(function () use ($data) {
+            if ($this->isEditMode) {
+                $user = User::findOrFail($this->userId);
+                $user->update($data);
+            } else {
+                $user = User::create($data);
+            }
+
+            // Solo se tocan las especialidades si el usuario es médico; si deja de serlo se conservan.
+            if ($user->role === 'doctor') {
+                $user->specialties()->sync(array_map('intval', $this->specialtyIds));
+                DoctorProfile::firstOrCreate(['user_id' => $user->id]);
+            }
+        });
 
         $this->closeModal();
     }
@@ -216,7 +250,7 @@ new class extends Component {
                             </div>
                             <div>
                                 <label class="block text-sm font-medium text-gray-700">Rol</label>
-                                <select wire:model="role"
+                                <select wire:model.live="role"
                                     class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50">
                                     <option value="staff">Personal</option>
                                     <option value="doctor">Médico</option>
@@ -228,6 +262,29 @@ new class extends Component {
                                 </select>
                                 @error('role') <span class="text-red-500 text-xs">{{ $message }}</span> @enderror
                             </div>
+                            @if($role === 'doctor')
+                                <fieldset>
+                                    <legend class="block text-sm font-medium text-gray-700">Especialidad(es)</legend>
+                                    @if($allSpecialties->isEmpty())
+                                        <p class="mt-1 text-xs text-amber-700">
+                                            No hay especialidades registradas.
+                                            <a href="{{ route('medical-specialties.index') }}" wire:navigate class="font-bold underline">Cree una primero</a>.
+                                        </p>
+                                    @else
+                                        <div class="mt-1 grid grid-cols-2 gap-2 max-h-40 overflow-y-auto p-2 border border-gray-200 rounded-md">
+                                            @foreach($allSpecialties as $sp)
+                                                <label class="flex items-center gap-2 text-sm text-gray-700 cursor-pointer">
+                                                    <input type="checkbox" wire:model="specialtyIds" value="{{ $sp->id }}"
+                                                        class="rounded text-indigo-600 focus:ring-indigo-500">
+                                                    {{ $sp->name }}
+                                                </label>
+                                            @endforeach
+                                        </div>
+                                    @endif
+                                    @error('specialtyIds') <span class="text-red-500 text-xs">{{ $message }}</span> @enderror
+                                    @if($errors->has('specialtyIds.*')) <span class="text-red-500 text-xs">{{ $errors->first('specialtyIds.*') }}</span> @endif
+                                </fieldset>
+                            @endif
                             <div class="grid grid-cols-2 gap-4">
                                 <div>
                                     <label class="block text-sm font-medium text-gray-700">Teléfono</label>
