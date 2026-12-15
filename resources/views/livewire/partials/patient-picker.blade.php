@@ -33,6 +33,9 @@
         </div>
         @error('patientQuery') <p class="text-red-600 text-xs">{{ $message }}</p> @enderror
         @error('patient_id') <p class="text-red-600 text-xs">{{ $message }}</p> @enderror
+        <p id="patient-required-hint-{{ $this->getId() }}" class="text-xs text-gray-500">
+            Para guardar la cita, busque al paciente por su cédula o nombre, o regístrelo si es nuevo.
+        </p>
 
         @if($patientMatches)
             <ul class="border border-gray-200 rounded-md divide-y divide-gray-100">

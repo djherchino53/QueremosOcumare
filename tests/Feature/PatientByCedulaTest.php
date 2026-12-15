@@ -258,4 +258,59 @@ class PatientByCedulaTest extends TestCase
             ->assertSee('Nac. 03/07/1985 (41 años)');
         Carbon::setTestNow();
     }
+
+    // ---------- Botón de guardar la cita ----------
+
+    private const SAVE_DISABLED = 'wire:click="save" type="button" disabled';
+
+    public function test_save_button_is_disabled_until_an_existing_patient_is_found(): void
+    {
+        Patient::create(['name' => 'Ana Pérez', 'dni' => 'V-12345678']);
+
+        foreach (['dashboard', 'appointments.index'] as $page) {
+            Volt::actingAs($this->receptionist)->test($page)->call('openModal')
+                ->assertSeeHtml(self::SAVE_DISABLED)
+                ->assertSee('Para guardar la cita, busque al paciente')
+                // Cédula que no existe: se abre el registro y el botón sigue desactivado.
+                ->set('patientQuery', '20111222')->call('findPatient')
+                ->assertSet('showNewPatient', true)
+                ->assertSeeHtml(self::SAVE_DISABLED)
+                // Cédula registrada: el paciente queda seleccionado y el botón se activa.
+                ->set('patientQuery', '12.345.678')->call('findPatient')
+                ->assertDontSeeHtml(self::SAVE_DISABLED)
+                // "Cambiar" quita el paciente y lo vuelve a desactivar.
+                ->call('clearPatient')
+                ->assertSeeHtml(self::SAVE_DISABLED);
+        }
+    }
+
+    public function test_save_button_turns_on_after_registering_the_patient(): void
+    {
+        $this->quickForm()
+            ->call('applyScan', self::SCAN)
+            ->assertSeeHtml(self::SAVE_DISABLED)
+            ->call('registerPatient')
+            ->assertHasNoErrors()
+            ->assertDontSeeHtml(self::SAVE_DISABLED);
+    }
+
+    public function test_save_button_stays_disabled_if_registration_fails(): void
+    {
+        $this->quickForm()
+            ->call('applyScan', "V 12.345.678")
+            ->call('registerPatient')
+            ->assertHasErrors('newPatient.first_names')
+            ->assertSet('patient_id', null)
+            ->assertSeeHtml(self::SAVE_DISABLED);
+    }
+
+    public function test_editing_an_appointment_keeps_the_save_button_enabled(): void
+    {
+        $patient = Patient::create(['name' => 'Ana Pérez', 'dni' => 'V-12345678']);
+        $appointment = Appointment::create(['patient_id' => $patient->id, 'doctor_id' => $this->doctor->id, 'date' => today()->toDateString(), 'time' => '09:00', 'status' => 'pending']);
+
+        Volt::actingAs($this->receptionist)->test('appointments.index')
+            ->call('edit', $appointment->id)
+            ->assertDontSeeHtml(self::SAVE_DISABLED);
+    }
 }
