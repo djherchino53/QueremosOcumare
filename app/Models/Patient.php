@@ -6,7 +6,44 @@ use Illuminate\Database\Eloquent\Model;
 
 class Patient extends Model
 {
-    protected $fillable = ['name', 'dni', 'phone', 'address', 'email'];
+    protected $fillable = ['name', 'first_names', 'last_names', 'dni', 'birth_date', 'phone', 'address', 'email'];
+
+    protected $casts = [
+        'birth_date' => 'date',
+    ];
+
+    protected static function booted(): void
+    {
+        // El nombre completo se arma con nombres y apellidos cuando están cargados.
+        static::saving(function (Patient $patient) {
+            $full = trim(preg_replace('/\s+/', ' ', "{$patient->first_names} {$patient->last_names}"));
+            if ($full !== '') {
+                $patient->name = $full;
+            }
+        });
+    }
+
+    /**
+     * Paciente con esa cédula, comparando solo los dígitos: "V-12.345.678",
+     * "12345678" y "v12345678" son la misma persona.
+     */
+    public static function findByDni(?string $dni): ?self
+    {
+        $digits = preg_replace('/\D/', '', (string) $dni);
+        if ($digits === '') {
+            return null;
+        }
+
+        return static::whereRaw(
+            "REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(UPPER(dni), '.', ''), '-', ''), ' ', ''), ',', ''), 'V', ''), 'E', '') = ?",
+            [$digits]
+        )->first();
+    }
+
+    public function age(): ?int
+    {
+        return $this->birth_date?->age;
+    }
 
     /**
      * Busca por nombre o cédula. La cédula se compara también sin puntos, guiones

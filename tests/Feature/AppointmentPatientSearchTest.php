@@ -70,21 +70,88 @@ class AppointmentPatientSearchTest extends TestCase
             ->assertDontSee('en todas las fechas');
     }
 
-    public function test_form_search_filters_and_autoselects_single_match(): void
+    public function test_new_appointment_finds_patient_by_cedula_in_any_format(): void
     {
         Volt::actingAs($this->receptionist)->test('appointments.index')
             ->call('openModal')
-            ->set('formPatientSearch', '20111222')
+            ->set('patientQuery', '20111222') // guardada como V-20.111.222
+            ->call('findPatient')
             ->assertSet('patient_id', $this->luis->id)
-            ->assertViewHas('patients', fn ($patients) => $patients->pluck('id')->all() === [$this->luis->id])
-            // El paciente ya elegido no desaparece de la lista aunque la búsqueda no coincida.
-            ->set('formPatientSearch', 'zzz')
-            ->assertViewHas('patients', fn ($patients) => $patients->pluck('id')->all() === [$this->luis->id]);
+            ->assertSee('Luis Mora');
+    }
 
-        // Sin paciente elegido y sin coincidencias: se avisa.
+    public function test_new_appointment_by_name_lists_matches(): void
+    {
         Volt::actingAs($this->receptionist)->test('appointments.index')
             ->call('openModal')
-            ->set('formPatientSearch', 'zzz')
-            ->assertSee('Ningún paciente coincide');
+            ->set('patientQuery', 'luis')
+            ->call('findPatient')
+            ->assertSet('patientMatches', [$this->luis->id])
+            ->call('selectPatient', $this->luis->id)
+            ->assertSet('patient_id', $this->luis->id);
+    }
+
+    public function test_new_appointment_scan_brings_existing_patient(): void
+    {
+        Volt::actingAs($this->receptionist)->test('appointments.index')
+            ->call('openModal')
+            ->call('applyScan', "CEDULA DE IDENTIDAD\nV 12.345.678\nAPELLIDOS PEREZ\nNOMBRES ANA")
+            ->assertSet('patient_id', $this->ana->id)
+            ->assertSee('Paciente ya registrado: Ana Pérez.');
+    }
+
+    public function test_new_appointment_registers_unknown_patient_and_saves(): void
+    {
+        $doctor = User::where('role', 'doctor')->first();
+
+        Volt::actingAs($this->receptionist)->test('appointments.index')
+            ->call('openModal')
+            ->call('applyScan', "V 9.876.543\nAPELLIDOS LOPEZ\nNOMBRES CARLOS\nF. NACIMIENTO 01/02/1970")
+            ->assertSet('showNewPatient', true)
+            ->call('registerPatient')
+            ->assertHasNoErrors()
+            ->set('doctor_id', $doctor->id)
+            ->call('save')
+            ->assertHasNoErrors();
+
+        $carlos = Patient::where('dni', 'V-9876543')->sole();
+        $this->assertSame('Carlos Lopez', $carlos->name);
+        $this->assertTrue(Appointment::where('patient_id', $carlos->id)->exists());
+    }
+
+    public function test_new_appointment_without_patient_shows_clear_message(): void
+    {
+        Volt::actingAs($this->receptionist)->test('appointments.index')
+            ->call('openModal')
+            ->set('doctor_id', User::where('role', 'doctor')->value('id'))
+            ->call('save')
+            ->assertHasErrors(['patient_id' => 'required'])
+            ->assertSee('Busque, escanee o registre al paciente.');
+    }
+
+    public function test_editing_an_appointment_shows_its_patient(): void
+    {
+        $appointment = Appointment::where('patient_id', $this->luis->id)->first();
+
+        Volt::actingAs($this->receptionist)->test('appointments.index')
+            ->call('edit', $appointment->id)
+            ->assertSet('patient_id', $this->luis->id)
+            ->assertSee('Luis Mora')
+            ->assertSee('Cambiar');
+    }
+
+    public function test_doctor_name_search_only_lists_own_patients_but_cedula_finds_anyone(): void
+    {
+        $otherDoctor = User::factory()->create(['role' => 'doctor']);
+        $sofia = Patient::create(['name' => 'Sofía Luna', 'dni' => 'V-30000000']);
+
+        Volt::actingAs($otherDoctor)->test('appointments.index')
+            ->call('openModal')
+            ->set('patientQuery', 'luis')
+            ->call('findPatient')
+            ->assertSet('patientMatches', []) // Luis es paciente de otro médico
+            ->set('patientQuery', '30000000')
+            ->call('findPatient')
+            ->assertSet('patient_id', $sofia->id);
     }
 }

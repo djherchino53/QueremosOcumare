@@ -87,8 +87,10 @@ class PhoneFormatTest extends TestCase
         $admin = User::factory()->create(['role' => 'admin']);
         $form = fn ($phone) => Volt::actingAs($admin)->test('patients.index')
             ->call('openModal')
-            ->set('name', 'Pedro Pérez')
-            ->set('dni', 'V-999')
+            ->set('first_names', 'Pedro')
+            ->set('last_names', 'Pérez')
+            ->set('birth_date', '1990-01-01')
+            ->set('dni', 'V-99999')
             ->set('phone', $phone)
             ->call('save');
 

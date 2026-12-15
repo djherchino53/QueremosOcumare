@@ -1,11 +1,13 @@
 <?php
 use Livewire\Volt\Component;
 use App\Models\Patient;
-use Illuminate\Validation\Rule;
+use App\Support\CedulaParser;
+use App\Support\Phone;
 
 new class extends Component {
     public $patients;
-    public $name, $dni, $phone, $address, $email;
+    public $first_names, $last_names, $birth_date, $dni, $phone, $address, $email;
+    public ?string $scanNotice = null;
     public $patientId;
     public $isModalOpen = false;
     public $isEditMode = false;
@@ -22,22 +24,70 @@ new class extends Component {
 
     public function rules()
     {
+        $letters = 'regex:/^[\pL\s\'.-]+$/u';
+
         return [
-            'name' => 'required|min:3',
-            'dni' => ['required', Rule::unique('patients')->ignore($this->patientId)],
+            'first_names' => ['required', 'string', 'min:2', 'max:100', $letters],
+            'last_names' => ['required', 'string', 'min:2', 'max:100', $letters],
+            'dni' => ['required', 'string', 'max:20'],
+            'birth_date' => ['required', 'date', 'before_or_equal:today', 'after:1900-01-01'],
             'email' => 'nullable|email',
-            'phone' => \App\Support\Phone::rules(),
+            'phone' => Phone::rules(),
         ];
     }
 
     public function messages()
     {
-        return \App\Support\Phone::messages('phone');
+        return [
+            'first_names.required' => 'Indique los nombres.',
+            'first_names.min' => 'Los nombres deben tener al menos 2 letras.',
+            'first_names.regex' => 'Los nombres solo pueden tener letras.',
+            'last_names.required' => 'Indique los apellidos.',
+            'last_names.min' => 'Los apellidos deben tener al menos 2 letras.',
+            'last_names.regex' => 'Los apellidos solo pueden tener letras.',
+            'dni.required' => 'Indique el número de cédula.',
+            'birth_date.required' => 'Indique la fecha de nacimiento.',
+            'birth_date.date' => 'La fecha de nacimiento no es válida.',
+            'birth_date.before_or_equal' => 'La fecha de nacimiento no puede ser futura.',
+            'birth_date.after' => 'La fecha de nacimiento no es válida.',
+            'email.email' => 'El correo no es válido.',
+        ] + Phone::messages('phone');
+    }
+
+    /** Texto leído de la foto de la cédula (en el navegador). */
+    public function applyScan(string $text)
+    {
+        $data = CedulaParser::parse(mb_substr($text, 0, 5000));
+
+        $existing = $data['dni'] ? Patient::findByDni($data['dni']) : null;
+        if ($existing && $existing->id !== $this->patientId) {
+            $this->edit($existing->id);
+            $this->scanNotice = "Este paciente ya está registrado. Se abrió su ficha: verifique o complete sus datos.";
+            return;
+        }
+
+        foreach (['dni', 'first_names', 'last_names', 'birth_date'] as $field) {
+            if ($data[$field]) {
+                $this->{$field} = $data[$field];
+            }
+        }
+        $this->resetErrorBag();
+
+        $missing = array_keys(array_filter([
+            'número de cédula' => !$data['dni'],
+            'nombres' => !$data['first_names'],
+            'apellidos' => !$data['last_names'],
+            'fecha de nacimiento' => !$data['birth_date'],
+        ]));
+        $this->scanNotice = $missing
+            ? 'Revise los datos leídos. No se pudo leer: ' . implode(', ', $missing) . '; pídaselo al paciente.'
+            : 'Revise que los datos leídos coincidan con la cédula antes de guardar.';
     }
 
     public function openModal()
     {
-        $this->reset(['name', 'dni', 'phone', 'address', 'email', 'patientId', 'isEditMode']);
+        $this->reset(['first_names', 'last_names', 'birth_date', 'dni', 'phone', 'address', 'email', 'patientId', 'isEditMode', 'scanNotice']);
+        $this->resetErrorBag();
         $this->isModalOpen = true;
     }
 
@@ -48,9 +98,14 @@ new class extends Component {
 
     public function edit($id)
     {
-        $patient = Patient::find($id);
+        $patient = Patient::findOrFail($id);
+        $this->resetErrorBag();
+        $this->scanNotice = null;
         $this->patientId = $patient->id;
-        $this->name = $patient->name;
+        // Pacientes anteriores solo tienen el nombre completo: queda en "Nombres" para separarlo.
+        $this->first_names = $patient->first_names ?? ($patient->last_names ? '' : $patient->name);
+        $this->last_names = $patient->last_names;
+        $this->birth_date = $patient->birth_date?->toDateString();
         $this->dni = $patient->dni;
         $this->phone = $patient->phone;
         $this->address = $patient->address;
@@ -65,11 +120,26 @@ new class extends Component {
             return;
         }
 
+        $this->resetErrorBag();
         $this->validate();
 
+        $dni = CedulaParser::normalizeDni($this->dni);
+        if ($dni === null) {
+            $this->addError('dni', 'La cédula debe tener entre 5 y 9 números, con V o E delante (ej. V-12345678).');
+            return;
+        }
+        $existing = Patient::findByDni($dni);
+        if ($existing && $existing->id !== $this->patientId) {
+            $this->addError('dni', "Esa cédula ya está registrada a nombre de {$existing->name}.");
+            return;
+        }
+
+        $clean = fn ($v) => mb_convert_case(trim(preg_replace('/\s+/', ' ', $v)), MB_CASE_TITLE, 'UTF-8');
         $data = [
-            'name' => $this->name,
-            'dni' => $this->dni,
+            'first_names' => $clean($this->first_names),
+            'last_names' => $clean($this->last_names),
+            'birth_date' => $this->birth_date,
+            'dni' => $dni,
             'phone' => filled($this->phone) ? $this->phone : null,
             'address' => $this->address,
             'email' => $this->email,
@@ -182,19 +252,44 @@ new class extends Component {
                             {{ $isEditMode ? 'Editar Paciente' : 'Nuevo Paciente' }}
                         </h3>
                         <div class="mt-4 space-y-4">
-                            <div>
-                                <label class="block text-sm font-medium text-gray-700">Nombre Completo</label>
-                                <input type="text" wire:model="name"
-                                    class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50">
-                                @error('name') <span class="text-red-500 text-xs">{{ $message }}</span> @enderror
+                            @unless(auth()->user()->role === 'pharmacist')
+                                <div class="flex flex-wrap items-center justify-between gap-2 p-2 rounded-md bg-indigo-50">
+                                    <p class="text-xs text-indigo-800">Tome una foto del frente de la cédula para llenar los datos.</p>
+                                    <x-cedula-scan-button id="patient-cedula-photo" />
+                                </div>
+                            @endunless
+                            @if($scanNotice)
+                                <p class="text-xs px-2 py-1.5 rounded bg-amber-50 text-amber-900 border border-amber-200" role="status">{{ $scanNotice }}</p>
+                            @endif
+                            <div class="grid grid-cols-2 gap-4">
+                                <div>
+                                    <label for="patient-first" class="block text-sm font-medium text-gray-700">Nombres</label>
+                                    <input id="patient-first" type="text" wire:model="first_names"
+                                        class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50">
+                                    @error('first_names') <span class="text-red-500 text-xs">{{ $message }}</span> @enderror
+                                </div>
+                                <div>
+                                    <label for="patient-last" class="block text-sm font-medium text-gray-700">Apellidos</label>
+                                    <input id="patient-last" type="text" wire:model="last_names"
+                                        class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50">
+                                    @error('last_names') <span class="text-red-500 text-xs">{{ $message }}</span> @enderror
+                                </div>
                             </div>
                             <div class="grid grid-cols-2 gap-4">
                                 <div>
-                                    <label class="block text-sm font-medium text-gray-700">Cédula</label>
-                                    <input type="text" wire:model="dni"
+                                    <label for="patient-dni" class="block text-sm font-medium text-gray-700">Cédula</label>
+                                    <input id="patient-dni" type="text" wire:model="dni" placeholder="V-12345678"
                                         class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50">
                                     @error('dni') <span class="text-red-500 text-xs">{{ $message }}</span> @enderror
                                 </div>
+                                <div>
+                                    <label for="patient-birth" class="block text-sm font-medium text-gray-700">Fecha de nacimiento</label>
+                                    <input id="patient-birth" type="date" wire:model="birth_date" max="{{ now()->toDateString() }}"
+                                        class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50">
+                                    @error('birth_date') <span class="text-red-500 text-xs">{{ $message }}</span> @enderror
+                                </div>
+                            </div>
+                            <div class="grid grid-cols-2 gap-4">
                                 <div>
                                     <label for="patient-phone" class="block text-sm font-medium text-gray-700">Teléfono</label>
                                     <x-phone-input id="patient-phone" wire:model="phone"

@@ -2,12 +2,15 @@
 use Livewire\Volt\Component;
 use App\Models\Appointment;
 use App\Models\Patient;
+use App\Livewire\Concerns\PicksPatientByCedula;
 use App\Models\User;
 use Illuminate\Validation\Rule;
 
 use App\Models\CashMovement;
 
 new class extends Component {
+    use PicksPatientByCedula;
+
     public $appointments;
     public $patient_id, $doctor_id, $date, $time, $status = 'pending', $specialty, $notes, $price = 15;
     public $appointmentId;
@@ -15,7 +18,6 @@ new class extends Component {
     public $isEditMode = false;
     public $filterStatus = '';
     public $filterPatientSearch = ''; // nombre o cédula
-    public $formPatientSearch = '';   // buscador del formulario de cita
     public $filterDoctorId = '';
     public $filterDate = '';
     public $filterFrom = '';
@@ -58,19 +60,6 @@ new class extends Component {
         }
     }
 
-    public function updatedFormPatientSearch()
-    {
-        // Si la búsqueda deja un solo paciente, se selecciona solo.
-        $term = trim($this->formPatientSearch);
-        if ($term === '') {
-            return;
-        }
-        $matches = Patient::search($term)->limit(2)->pluck('id');
-        if ($matches->count() === 1) {
-            $this->patient_id = $matches->first();
-        }
-    }
-
     public function with()
     {
         $query = Appointment::with(['patient', 'doctor.specialties'])->orderBy('date', 'desc');
@@ -106,23 +95,8 @@ new class extends Component {
             $query->where('doctor_id', auth()->id());
         }
 
-        $patientsQuery = Patient::orderBy('name');
-        if (auth()->user()->role === 'doctor') {
-            $patientsQuery->whereHas('appointments', function ($q) {
-                $q->where('doctor_id', auth()->id());
-            });
-        }
-
-        // En el formulario, la lista de pacientes se filtra con el buscador (sin perder el ya seleccionado).
-        $formSearch = trim($this->formPatientSearch);
-        $formPatients = $formSearch === ''
-            ? $patientsQuery->get()
-            : (clone $patientsQuery)->where(fn ($q) => $q->search($formSearch)
-                ->when($this->patient_id, fn ($q) => $q->orWhere('id', $this->patient_id)))->get();
-
         return [
             'appointmentsList' => $query->get(),
-            'patients' => $formPatients,
             'doctors' => User::where('role', 'doctor')->orderBy('name')->get(),
             // Para asignar citas: solo médicos activos, más el de la cita que se está editando.
             'canAttend' => $this->canAttend(),
@@ -179,6 +153,22 @@ new class extends Component {
         $this->specialty = implode(', ', $names);
     }
 
+    /** El médico solo ve por nombre a sus propios pacientes; por cédula exacta se encuentra a cualquiera. */
+    protected function scopePatientNameSearch($query)
+    {
+        return auth()->user()->role === 'doctor'
+            ? $query->whereHas('appointments', fn ($q) => $q->where('doctor_id', auth()->id()))
+            : $query;
+    }
+
+    public function messages()
+    {
+        return [
+            'patient_id.required' => 'Busque, escanee o registre al paciente.',
+            'patient_id.exists' => 'El paciente seleccionado ya no existe; búsquelo de nuevo.',
+        ];
+    }
+
     public function rules()
     {
         return [
@@ -198,7 +188,8 @@ new class extends Component {
 
     public function openModal()
     {
-        $this->reset(['patient_id', 'formPatientSearch', 'doctor_id', 'date', 'time', 'status', 'specialty', 'notes', 'appointmentId', 'isEditMode', 'selectedStudyIds', 'availableStudies']);
+        $this->resetPatientPicker();
+        $this->reset(['patient_id', 'doctor_id', 'date', 'time', 'status', 'specialty', 'notes', 'appointmentId', 'isEditMode', 'selectedStudyIds', 'availableStudies']);
         $this->includeConsultation = true;
         $this->price = 15;
         $now = now(config('app.local_timezone'));
@@ -222,8 +213,9 @@ new class extends Component {
         }
 
         $this->appointmentId = $appointment->id;
-        $this->formPatientSearch = '';
+        $this->resetPatientPicker();
         $this->patient_id = $appointment->patient_id;
+        $this->patientQuery = $appointment->patient?->dni ?? '';
         $this->doctor_id = $appointment->doctor_id;
         $this->date = \Carbon\Carbon::parse($appointment->date)->format('Y-m-d');
         $this->time = $appointment->time;
@@ -689,22 +681,7 @@ new class extends Component {
                             {{ $isEditMode ? 'Editar Cita' : 'Nueva Cita' }}
                         </h3>
                         <div class="mt-4 space-y-4">
-                            <div>
-                                <label class="block text-sm font-medium text-gray-700">Paciente</label>
-                                <input type="search" wire:model.live.debounce.300ms="formPatientSearch" placeholder="Buscar por nombre o cédula..."
-                                    class="mt-1 block w-full rounded-md border-gray-300 shadow-sm text-sm focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50">
-                                @if(trim($formPatientSearch) !== '' && $patients->isEmpty())
-                                    <p class="mt-1 text-xs text-red-600">Ningún paciente coincide con "{{ $formPatientSearch }}".</p>
-                                @endif
-                                <select wire:model="patient_id"
-                                    class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50">
-                                    <option value="">Seleccione Paciente</option>
-                                    @foreach($patients as $patient)
-                                        <option value="{{ $patient->id }}">{{ $patient->name }} ({{ $patient->dni }})</option>
-                                    @endforeach
-                                </select>
-                                @error('patient_id') <span class="text-red-500 text-xs">{{ $message }}</span> @enderror
-                            </div>
+                            @include('livewire.partials.patient-picker')
                             <div>
                                 <label class="block text-sm font-medium text-gray-700">Médico</label>
                                 <select wire:model.live="doctor_id"

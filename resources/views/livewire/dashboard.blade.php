@@ -1,6 +1,7 @@
 <?php
 use Livewire\Volt\Component;
 use App\Models\Patient;
+use App\Livewire\Concerns\PicksPatientByCedula;
 use App\Models\Appointment;
 use App\Models\Supply;
 use App\Models\User;
@@ -11,6 +12,8 @@ use Illuminate\Validation\Rule;
 use App\Models\CashMovement;
 
 new class extends Component {
+    use PicksPatientByCedula;
+
     public $patient_id, $doctor_id, $date, $time, $status = 'pending', $specialty, $notes, $price = 15;
     public $isModalOpen = false;
 
@@ -53,7 +56,6 @@ new class extends Component {
             'stats' => $stats,
             'todayAppointments' => $appointmentsQuery->get(),
             'isDoctor' => $isDoctor,
-            'patients' => Patient::orderBy('name')->get(),
             'doctors' => User::where('role', 'doctor')
                 ->active()
                 ->with(['specialties.estudios', 'doctorProfile'])
@@ -107,6 +109,7 @@ new class extends Component {
 
     public function openModal()
     {
+        $this->resetPatientPicker();
         $this->reset(['patient_id', 'doctor_id', 'date', 'time', 'status', 'specialty', 'notes', 'isModalOpen', 'selectedStudyIds', 'availableStudies']);
         $this->includeConsultation = true;
         $this->price = 15;
@@ -128,6 +131,9 @@ new class extends Component {
             'time' => 'required',
             'status' => 'required',
             'price' => 'required|numeric|min:0',
+        ], [
+            'patient_id.required' => 'Busque, escanee o registre al paciente.',
+            'patient_id.exists' => 'El paciente seleccionado ya no existe; búsquelo de nuevo.',
         ]);
 
         $appointment = Appointment::create([
@@ -490,17 +496,7 @@ new class extends Component {
                         </h3>
                     </div>
                     <div class="bg-white p-6 space-y-4">
-                        <div>
-                            <label class="block text-sm font-bold text-gray-700 mb-1">Paciente</label>
-                            <select wire:model="patient_id"
-                                class="w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500">
-                                <option value="">Seleccione Paciente</option>
-                                @foreach($patients as $patient)
-                                    <option value="{{ $patient->id }}">{{ $patient->name }} ({{ $patient->dni }})</option>
-                                @endforeach
-                            </select>
-                            @error('patient_id') <span class="text-red-500 text-xs">{{ $message }}</span> @enderror
-                        </div>
+                        @include('livewire.partials.patient-picker')
                         <div>
                             <label class="block text-sm font-bold text-gray-700 mb-1">Médico</label>
                             <select wire:model.live="doctor_id"
