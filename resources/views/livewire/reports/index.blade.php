@@ -16,14 +16,25 @@ new class extends Component {
         $this->endDate = date('Y-m-d');
     }
 
-    public function with()
+    /** Al cambiar las fechas, las gráficas se redibujan con los datos nuevos. */
+    public function updated($property): void
+    {
+        if (in_array($property, ['startDate', 'endDate'], true)) {
+            $this->dispatch('charts-updated', data: $this->chartData());
+        }
+    }
+
+    /** Datos de las tres gráficas para el período elegido. */
+    public function chartData(): array
     {
         $start = $this->startDate;
         $end = $this->endDate;
 
-        $month = fn (string $column) => DB::getDriverName() === 'pgsql'
-            ? "to_char($column, 'YYYY-MM')"
-            : "DATE_FORMAT($column, '%Y-%m')";
+        $month = fn (string $column) => match (DB::getDriverName()) {
+            'pgsql' => "to_char($column, 'YYYY-MM')",
+            'sqlite' => "strftime('%Y-%m', $column)",
+            default => "DATE_FORMAT($column, '%Y-%m')",
+        };
 
         // Financial Data
         $finances = CashMovement::select(
@@ -53,19 +64,29 @@ new class extends Component {
             ->get();
 
         return [
-            'financeData' => [
+            'finance' => [
                 'labels' => $finances->pluck('month'),
                 'income' => $finances->pluck('income'),
                 'expense' => $finances->pluck('expense'),
             ],
-            'doctorData' => [
+            'doctor' => [
                 'labels' => $doctorStats->pluck('doctor_name'),
                 'totals' => $doctorStats->pluck('total'),
             ],
-            'patientData' => [
+            'patient' => [
                 'labels' => $patientStats->pluck('month'),
                 'totals' => $patientStats->pluck('total'),
             ],
+        ];
+    }
+
+    public function with()
+    {
+        $start = $this->startDate;
+        $end = $this->endDate;
+
+        return [
+            'chartData' => $this->chartData(),
             'summary' => [
                 'totalIncome' => CashMovement::where('type', 'in')->whereBetween('date', [$start, $end])->sum('amount'),
                 'totalExpense' => CashMovement::where('type', 'out')->whereBetween('date', [$start, $end])->sum('amount'),
@@ -125,7 +146,7 @@ new class extends Component {
         <!-- Finance Chart -->
         <div class="bg-white p-6 rounded-xl shadow-sm border border-gray-200">
             <h3 class="text-lg font-bold text-gray-800 mb-4">Finanzas Mensuales (Ingresos vs Egresos)</h3>
-            <div style="height: 300px;">
+            <div style="height: 300px;" wire:ignore>
                 <canvas id="financeChart"></canvas>
             </div>
         </div>
@@ -133,7 +154,7 @@ new class extends Component {
         <!-- Doctor Chart -->
         <div class="bg-white p-6 rounded-xl shadow-sm border border-gray-200">
             <h3 class="text-lg font-bold text-gray-800 mb-4">Atenciones por Médico (Citas Completadas)</h3>
-            <div style="height: 300px;">
+            <div style="height: 300px;" wire:ignore>
                 <canvas id="doctorChart"></canvas>
             </div>
         </div>
@@ -141,81 +162,68 @@ new class extends Component {
         <!-- Patient Growth Chart -->
         <div class="bg-white p-6 rounded-xl shadow-sm border border-gray-200 lg:col-span-2">
             <h3 class="text-lg font-bold text-gray-800 mb-4">Crecimiento de Pacientes (Nuevos Registros)</h3>
-            <div style="height: 300px;">
+            <div style="height: 300px;" wire:ignore>
                 <canvas id="patientChart"></canvas>
             </div>
         </div>
     </div>
 
-    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    {{--
+        Las gráficas se dibujan cada vez que se abre la pantalla, también al llegar desde el menú
+        (wire:navigate, sin recargar), y se redibujan al cambiar las fechas. Los lienzos van en
+        wire:ignore para que Livewire no los borre al actualizar la pantalla.
+    --}}
+    @script
     <script>
-        document.addEventListener('livewire:initialized', () => {
-            let financeChart, doctorChart, patientChart;
+        const charts = {};
+        const colors = ['#4f46e5', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899'];
 
-            function initCharts() {
-                const financeCtx = document.getElementById('financeChart').getContext('2d');
-                const doctorCtx = document.getElementById('doctorChart').getContext('2d');
-                const patientCtx = document.getElementById('patientChart').getContext('2d');
+        const draw = (data) => window.loadChartJs().then(({ default: Chart }) => {
+            Object.values(charts).forEach((chart) => chart.destroy());
+            const canvas = (id) => $wire.$el.querySelector('#' + id);
+            if (!canvas('financeChart')) return; // se salió de la pantalla antes de cargar
 
-                financeChart = new Chart(financeCtx, {
-                    type: 'bar',
-                    data: {
-                        labels: @js($financeData['labels']),
-                        datasets: [
-                            {
-                                label: 'Ingresos',
-                                data: @js($financeData['income']),
-                                backgroundColor: '#16a34a',
-                                borderRadius: 5,
-                            },
-                            {
-                                label: 'Egresos',
-                                data: @js($financeData['expense']),
-                                backgroundColor: '#dc2626',
-                                borderRadius: 5,
-                            }
-                        ]
-                    },
-                    options: { maintainAspectRatio: false }
-                });
+            charts.finance = new Chart(canvas('financeChart'), {
+                type: 'bar',
+                data: {
+                    labels: data.finance.labels,
+                    datasets: [
+                        { label: 'Ingresos', data: data.finance.income, backgroundColor: '#16a34a', borderRadius: 5 },
+                        { label: 'Egresos', data: data.finance.expense, backgroundColor: '#dc2626', borderRadius: 5 },
+                    ],
+                },
+                options: { maintainAspectRatio: false },
+            });
 
-                doctorChart = new Chart(doctorCtx, {
-                    type: 'doughnut',
-                    data: {
-                        labels: @js($doctorData['labels']),
-                        datasets: [{
-                            data: @js($doctorData['totals']),
-                            backgroundColor: ['#4f46e5', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899'],
-                        }]
-                    },
-                    options: { maintainAspectRatio: false }
-                });
+            charts.doctor = new Chart(canvas('doctorChart'), {
+                type: 'doughnut',
+                data: {
+                    labels: data.doctor.labels,
+                    datasets: [{ data: data.doctor.totals, backgroundColor: colors }],
+                },
+                options: { maintainAspectRatio: false },
+            });
 
-                patientChart = new Chart(patientCtx, {
-                    type: 'line',
-                    data: {
-                        labels: @js($patientData['labels']),
-                        datasets: [{
-                            label: 'Nuevos Pacientes',
-                            data: @js($patientData['totals']),
-                            borderColor: '#f59e0b',
-                            backgroundColor: '#fef3c7',
-                            fill: true,
-                            tension: 0.4
-                        }]
-                    },
-                    options: { maintainAspectRatio: false }
-                });
-            }
-
-            initCharts();
-
-            Livewire.on('updated', () => {
-                financeChart.destroy();
-                doctorChart.destroy();
-                patientChart.destroy();
-                initCharts();
+            charts.patient = new Chart(canvas('patientChart'), {
+                type: 'line',
+                data: {
+                    labels: data.patient.labels,
+                    datasets: [{
+                        label: 'Nuevos Pacientes', data: data.patient.totals,
+                        borderColor: '#f59e0b', backgroundColor: '#fef3c7', fill: true, tension: 0.4,
+                    }],
+                },
+                options: { maintainAspectRatio: false },
             });
         });
+
+        draw(@js($chartData));
+        $wire.on('charts-updated', ({ data }) => draw(data));
+
+        // Al irse a otra pantalla se liberan las gráficas.
+        document.addEventListener('livewire:navigating', () => {
+            Object.values(charts).forEach((chart) => chart.destroy());
+        }, { once: true });
     </script>
+    @endscript
 </div>
