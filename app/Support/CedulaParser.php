@@ -16,12 +16,14 @@ class CedulaParser
     /** @return array{dni: ?string, first_names: ?string, last_names: ?string, birth_date: ?string} */
     public static function parse(string $text): array
     {
-        $lines = self::lines($text);
+        $raw = self::rawLines($text);
+        $lines = array_map(fn ($l) => mb_strtoupper($l, 'UTF-8'), $raw);
+        [$lastNames, $firstNames] = self::names($raw, $lines);
 
         return [
             'dni' => self::number($lines),
-            'first_names' => self::labelled($lines, 'NOMBRE'),
-            'last_names' => self::labelled($lines, 'APELLIDO'),
+            'first_names' => $firstNames,
+            'last_names' => $lastNames,
             'birth_date' => self::birthDate($lines),
         ];
     }
@@ -40,15 +42,25 @@ class CedulaParser
         return $letter . '-' . $digits;
     }
 
-    /** Líneas en mayúsculas (con sus tildes) y sin espacios sobrantes. */
-    private static function lines(string $text): array
+    /** Líneas tal como las leyó el OCR (sin pasar a mayúsculas) y sin espacios sobrantes. */
+    private static function rawLines(string $text): array
     {
-        $text = mb_strtoupper($text, 'UTF-8');
-
         return array_values(array_filter(array_map(
             fn ($l) => trim(preg_replace('/[ \t]+/', ' ', $l)),
             preg_split('/\R/u', $text)
         ), fn ($l) => $l !== ''));
+    }
+
+    /** Índice de la línea donde está el número de cédula, o null. */
+    private static function numberLine(array $lines): ?int
+    {
+        foreach ($lines as $i => $line) {
+            if (self::number([$line]) !== null) {
+                return $i;
+            }
+        }
+
+        return null;
     }
 
     private static function number(array $lines): ?string
@@ -70,39 +82,114 @@ class CedulaParser
         return null;
     }
 
-    /** Valor que acompaña a una etiqueta ("APELLIDOS ...") en la misma línea o en la siguiente. */
-    private static function labelled(array $lines, string $label): ?string
+    /**
+     * Apellidos y nombres.
+     *
+     * Las etiquetas impresas ("APELLIDOS", "NOMBRES") son muy pequeñas y el OCR casi nunca
+     * las lee bien, así que si no aparecen se usa la posición: en la cédula los apellidos y
+     * los nombres son las dos primeras líneas en MAYÚSCULAS después del número, antes de las
+     * fechas. Se descartan las palabras en minúsculas (ruido del OCR, etiquetas mal leídas o
+     * la firma "Hendrick Perdomo") y las palabras impresas de la cédula.
+     *
+     * @return array{0: ?string, 1: ?string} [apellidos, nombres]
+     */
+    private static function names(array $raw, array $upper): array
     {
-        foreach ($lines as $i => $line) {
-            if (!preg_match('/\b' . $label . 'S?\b[:.]?(.*)$/', $line, $m)) {
+        $byLabel = ['APELLIDO' => null, 'NOMBRE' => null];
+        foreach ($raw as $i => $line) {
+            $label = self::labelOf($upper[$i]);
+            if ($label === null || $byLabel[$label] !== null) {
                 continue;
             }
+            $byLabel[$label] = self::nameRun(self::afterLabel($line)) ?? self::nameRun($raw[$i + 1] ?? '');
+        }
 
-            $candidates = [$m[1], $lines[$i + 1] ?? ''];
-            foreach ($candidates as $candidate) {
-                $name = self::cleanName($candidate);
-                if ($name !== null) {
-                    return $name;
-                }
+        // Candidatos por posición: líneas con un nombre entre el número y la primera fecha.
+        $from = self::numberLine($upper);
+        $from = $from === null ? 0 : $from + 1;
+        $byPosition = [];
+        for ($i = $from; $i < count($raw); $i++) {
+            if (self::firstDate($upper[$i]) !== null || preg_match('/\d{1,2}\s*\/\s*\d{1,2}\s*\/?\s*\d{4}/', $upper[$i])) {
+                break;
             }
+            if (($name = self::nameRun($raw[$i])) !== null) {
+                $byPosition[] = $name;
+            }
+        }
+
+        $lastNames = $byLabel['APELLIDO'] ?? $byPosition[0] ?? null;
+        $firstNames = $byLabel['NOMBRE'];
+        if ($firstNames === null) {
+            $rest = array_values(array_filter($byPosition, fn ($n) => $n !== $lastNames));
+            $at = array_search($lastNames, $byPosition, true);
+            $firstNames = $at === false ? ($rest[0] ?? null) : ($byPosition[$at + 1] ?? null);
+        }
+
+        return [$lastNames, $firstNames];
+    }
+
+    /** 'APELLIDO' o 'NOMBRE' si la línea empieza con esa etiqueta (aunque el OCR la lea con 1–2 errores). */
+    private static function labelOf(string $upperLine): ?string
+    {
+        if (preg_match('/\bAPELLIDOS?\b/u', $upperLine)) {
+            return 'APELLIDO';
+        }
+        if (preg_match('/\bNOMBRES?\b/u', $upperLine)) {
+            return 'NOMBRE';
+        }
+
+        $first = self::withoutAccents(preg_split('/[^A-ZÁÉÍÓÚÜÑ]+/u', $upperLine, -1, PREG_SPLIT_NO_EMPTY)[0] ?? '');
+        if ($first === '') {
+            return null;
+        }
+        if (min(levenshtein($first, 'APELLIDOS'), levenshtein($first, 'APELLIDO')) <= 2) {
+            return 'APELLIDO';
+        }
+        if (min(levenshtein($first, 'NOMBRES'), levenshtein($first, 'NOMBRE')) <= 1) {
+            return 'NOMBRE';
         }
 
         return null;
     }
 
-    private static function cleanName(string $value): ?string
+    /** Lo que sigue a la primera palabra (la etiqueta) de la línea. */
+    private static function afterLabel(string $line): string
     {
-        // Solo letras y espacios; fuera números, signos y palabras de otras etiquetas.
-        $value = preg_replace('/[^A-ZÁÉÍÓÚÜÑ ]/u', ' ', $value);
-        $words = array_filter(explode(' ', $value), fn ($w) => mb_strlen($w) >= 2
-            && !in_array(self::withoutAccents($w), ['APELLIDOS', 'APELLIDO', 'NOMBRES', 'NOMBRE', 'CEDULA', 'IDENTIDAD', 'REPUBLICA', 'BOLIVARIANA', 'VENEZUELA', 'NACIMIENTO', 'EDO', 'CIVIL', 'EXPEDICION', 'VENCIMIENTO', 'FIRMA', 'DIRECTOR', 'SOLTERO', 'SOLTERA', 'CASADO', 'CASADA'], true));
+        return preg_replace('/^[^\p{L}]*\p{L}+[:.]?/u', '', $line);
+    }
 
-        if (!$words || mb_strlen(implode('', $words)) < 3) {
+    /**
+     * La secuencia más larga de palabras en MAYÚSCULAS de la línea (tal como la leyó el OCR),
+     * en formato "Título". Null si no hay un nombre creíble.
+     */
+    private static function nameRun(string $line): ?string
+    {
+        $tokens = preg_split('/[^\p{L}]+/u', $line, -1, PREG_SPLIT_NO_EMPTY);
+        $best = [];
+        $run = [];
+        foreach ($tokens as $token) {
+            $isName = mb_strlen($token) >= 2
+                && preg_match('/^[A-ZÁÉÍÓÚÜÑ]+$/u', $token)
+                && !in_array(self::withoutAccents($token), self::PRINTED_WORDS, true);
+            if ($isName) {
+                $run[] = $token;
+                if (mb_strlen(implode('', $run)) > mb_strlen(implode('', $best))) {
+                    $best = $run;
+                }
+            } else {
+                $run = [];
+            }
+        }
+
+        if (mb_strlen(implode('', $best)) < 3) {
             return null;
         }
 
-        return mb_convert_case(implode(' ', $words), MB_CASE_TITLE, 'UTF-8');
+        return mb_convert_case(implode(' ', $best), MB_CASE_TITLE, 'UTF-8');
     }
+
+    /** Palabras impresas en la cédula que nunca son parte del nombre. */
+    private const PRINTED_WORDS = ['APELLIDOS', 'APELLIDO', 'NOMBRES', 'NOMBRE', 'CEDULA', 'IDENTIDAD', 'REPUBLICA', 'BOLIVARIANA', 'VENEZUELA', 'NACIMIENTO', 'EDO', 'CIVIL', 'EXPEDICION', 'VENCIMIENTO', 'FIRMA', 'TITULAR', 'DIRECTOR', 'SOLTERO', 'SOLTERA', 'CASADO', 'CASADA', 'DIVORCIADO', 'DIVORCIADA', 'VIUDO', 'VIUDA', 'VENEZOLANO', 'VENEZOLANA', 'EXTRANJERO', 'EXTRANJERA'];
 
     private static function withoutAccents(string $value): string
     {
@@ -111,10 +198,11 @@ class CedulaParser
 
     private static function birthDate(array $lines): ?string
     {
-        // Primero, la fecha junto a "NACIMIENTO" (en esa línea o la siguiente).
+        // Primero, la fecha junto a "F. NACIMIENTO": en la misma línea, encima (así está impreso en
+        // la cédula actual) o debajo. El OCR suele leer mal la etiqueta: "MACIMENTO", "NACMMENTO".
         foreach ($lines as $i => $line) {
-            if (str_contains($line, 'NACIM')) {
-                foreach ([$line, $lines[$i + 1] ?? ''] as $candidate) {
+            if (preg_match('/[NM]A[CG][MI]/u', self::withoutAccents($line))) {
+                foreach ([$line, $lines[$i - 1] ?? '', $lines[$i + 1] ?? ''] as $candidate) {
                     if ($date = self::firstDate($candidate)) {
                         return $date;
                     }

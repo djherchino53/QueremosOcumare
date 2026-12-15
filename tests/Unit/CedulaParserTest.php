@@ -97,6 +97,108 @@ class CedulaParserTest extends TestCase
         $this->assertSame('Inés', $data['first_names']);
     }
 
+    public function test_real_photo_with_unreadable_labels_uses_the_position(): void
+    {
+        // Texto que devolvió Tesseract con una foto real de una cédula actual, ya limpia de fondo.
+        // Las etiquetas "APELLIDOS"/"NOMBRES" salen ilegibles ("amenos", "«ouenes"), la firma del
+        // director aparece en la misma línea y "F. NACIMIENTO" queda debajo de la fecha.
+        $text = <<<'TXT'
+        REPUBLICA SOLIVARIANA DE VENEZUELA
+        IDENTIDAD ,
+
+        N CEDULA DE r
+        N 033
+
+        V 16.576.717
+        amenos ABREU LIENDO -—i  Hendrieh Perdomo
+        «ouenes HERNAN JOSE
+
+        od
+        ZA ——
+        Di. 11/07/1985 SOLTERO "y —
+        PE -. az F MACIMENTO
+        == . Le
+        : . 02/06 2026 06/2036 —_
+        F. VENCIMIENTO y .
+
+        E
+        Se EXPEUR.am
+        : ! e - L ,
+
+        VENEZOLANO ., —
+        TXT;
+
+        $this->assertSame([
+            'dni' => 'V-16576717',
+            'first_names' => 'Hernan Jose',
+            'last_names' => 'Abreu Liendo',
+            'birth_date' => '1985-07-11',
+        ], CedulaParser::parse($text));
+    }
+
+    public function test_photo_without_cleanup_keeps_what_it_can_read(): void
+    {
+        // La misma foto sin limpiar: el OCR pierde la línea de los nombres. No se inventa nada.
+        $text = <<<'TXT'
+        3 li a
+        : — CEDULA DE IDENTIDAD
+        V 16.576.717 033
+        amos ABREU LIENDO Aa "os
+        Dia
+        — —-
+        a
+        a —
+        -— —L. 11/07/1985 SOLTERO
+        7 — Fmacmento — eocmi
+        PA
+        Le) 02/08/2026 06/2036
+        a Ue - FEPEDÓN -— RVENCIMIENTO
+        ABE,
+        l -—. VENEZOLANO
+        TXT;
+
+        $data = CedulaParser::parse($text);
+        $this->assertSame('V-16576717', $data['dni']);
+        $this->assertSame('Abreu Liendo', $data['last_names']);
+        $this->assertNull($data['first_names']);
+        $this->assertSame('1985-07-11', $data['birth_date']);
+    }
+
+    public function test_without_labels_takes_the_two_uppercase_lines_after_the_number(): void
+    {
+        $text = "CEDULA DE IDENTIDAD\nHendrick Perdomo\nV 20.300.400\nxx GONZÁLEZ DE LA CRUZ ab\nmeh MARÍA JOSÉ Director\n01/02/1990 CASADA\nVENEZOLANA";
+
+        $data = CedulaParser::parse($text);
+        $this->assertSame('González De La Cruz', $data['last_names']);
+        $this->assertSame('María José', $data['first_names']);
+        $this->assertSame('1990-02-01', $data['birth_date']);
+    }
+
+    public function test_names_after_the_dates_are_not_taken(): void
+    {
+        // Solo hay una línea de nombre antes de las fechas: "VENEZOLANO" y lo de abajo no cuentan.
+        $data = CedulaParser::parse("V 11.222.333\nRAMOS\n05/05/1975 SOLTERO\nVENEZOLANO\nPEDRO PABLO");
+
+        $this->assertSame('Ramos', $data['last_names']);
+        $this->assertNull($data['first_names']);
+    }
+
+    public function test_labels_read_with_small_errors_are_still_labels(): void
+    {
+        $data = CedulaParser::parse("V 9.000.001\nNOMBRE5 LUIS\nAPELLlDOS ROJAS");
+
+        $this->assertSame('Rojas', $data['last_names']);
+        $this->assertSame('Luis', $data['first_names']);
+    }
+
+    public function test_birth_label_below_the_date_wins_over_older_dates(): void
+    {
+        // Fecha de nacimiento con la etiqueta debajo (diseño actual); 1950 es basura del OCR.
+        $text = "V 12.000.000\n01/01/1950 ~\nPEREZ\nANA\n11/07/1985 SOLTERO\nF MACIMENTO EDO CIVIL\n02/06/2026 06/2036";
+
+        $this->assertSame('1985-07-11', CedulaParser::parse($text)['birth_date']);
+    }
+
     public function test_normalize_dni(): void
     {
         $this->assertSame('V-12345678', CedulaParser::normalizeDni('v 12.345.678'));

@@ -2,6 +2,7 @@
 // La foto no se envía a ningún servidor: se procesa aquí y se descarta.
 // Solo el texto reconocido se manda a Livewire para separar los campos.
 import { createWorker } from 'tesseract.js';
+import { binarizeCedula } from './cedula-preprocess.js';
 
 let workerPromise = null;
 let progressCallback = null;
@@ -17,17 +18,22 @@ function getWorker() {
     return workerPromise;
 }
 
-// Escala de grises, más contraste y tamaño adecuado: mejora mucho la lectura de fotos de celular.
+// Tamaño adecuado para el OCR y limpieza del fondo amarillo de la cédula (ver cedula-preprocess.js):
+// sin esto Tesseract confunde el escudo con letras y pierde los nombres.
 async function preprocess(file) {
     const bitmap = await createImageBitmap(file);
-    const scale = Math.min(2, 1800 / Math.max(bitmap.width, bitmap.height)) || 1;
+    const scale = Math.min(3, 2000 / Math.max(bitmap.width, bitmap.height)) || 1;
     const canvas = document.createElement('canvas');
     canvas.width = Math.round(bitmap.width * scale);
     canvas.height = Math.round(bitmap.height * scale);
-    const ctx = canvas.getContext('2d');
-    ctx.filter = 'grayscale(1) contrast(1.5)';
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
     bitmap.close?.();
+
+    const image = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    binarizeCedula(image.data, canvas.width, canvas.height);
+    ctx.putImageData(image, 0, 0);
     return canvas;
 }
 
