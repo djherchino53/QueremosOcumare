@@ -222,6 +222,7 @@ new class extends Component {
                 <option value="">Todas</option>
                 <option value="appointment">Consulta/Cita</option>
                 <option value="doctor_payment">Pago a Médico</option>
+                <option value="supply_purchase">Compra de Insumos</option>
                 <option value="other">Otro</option>
             </select>
         </div>
@@ -271,7 +272,7 @@ new class extends Component {
                                             </span>
                                         @endif
                                     </div>
-                                    @if($m->description && $m->category !== 'other')
+                                    @if($m->description && !in_array($m->category, ['other', 'supply_purchase']))
                                         <div class="text-xs text-gray-500">{{ $m->description }}</div>
                                     @endif
                                 </td>

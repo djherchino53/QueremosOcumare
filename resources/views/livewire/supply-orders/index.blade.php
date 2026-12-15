@@ -15,6 +15,10 @@ new class extends Component {
     public string $type = SupplyOrder::TYPE_IN;
     public string $reason = '';
     public $counterpart, $reference, $notes, $date;
+    // Pago de la compra (solo motivo "Compra"): se registra también como egreso en Caja.
+    public $total_amount;
+    public string $payment_method = 'Efectivo';
+    public $payment_reference;
     /** @var array<int, array{supply_id: mixed, quantity: mixed, lot_number: ?string, expiration_date: ?string, supply_batch_id: mixed}> */
     public array $lines = [];
 
@@ -36,6 +40,7 @@ new class extends Component {
             ->when($this->search, fn ($q) => $q->where(fn ($q) => $q
                 ->whereLike('counterpart', '%' . $this->search . '%')
                 ->orWhereLike('reference', '%' . $this->search . '%')
+                ->orWhereLike('payment_reference', '%' . $this->search . '%')
                 ->orWhereLike('notes', '%' . $this->search . '%')))
             ->latest('date')->latest('id')
             ->limit(100)
@@ -65,7 +70,7 @@ new class extends Component {
         $this->authorizeManage();
         abort_unless(in_array($type, [SupplyOrder::TYPE_IN, SupplyOrder::TYPE_OUT], true), 404);
 
-        $this->reset(['reason', 'counterpart', 'reference', 'notes', 'lines', 'savedOrderId']);
+        $this->reset(['reason', 'counterpart', 'reference', 'notes', 'lines', 'savedOrderId', 'total_amount', 'payment_method', 'payment_reference']);
         $this->resetValidation();
         $this->type = $type;
         $this->date = today(config('app.local_timezone'))->format('Y-m-d');
@@ -87,6 +92,27 @@ new class extends Component {
     {
         unset($this->lines[$index]);
         $this->lines = array_values($this->lines);
+    }
+
+    private function isPurchase(): bool
+    {
+        return $this->type === SupplyOrder::TYPE_IN && $this->reason === 'compra';
+    }
+
+    /** Al dejar de ser compra, o al pagar en efectivo, sus datos de pago ya no se piden. */
+    public function updatedReason(): void
+    {
+        if (!$this->isPurchase()) {
+            $this->resetErrorBag(['total_amount', 'payment_method', 'payment_reference']);
+        }
+    }
+
+    public function updatedPaymentMethod(): void
+    {
+        $this->resetErrorBag(['payment_method', 'payment_reference']);
+        if (!in_array($this->payment_method, SupplyOrder::METHODS_WITH_REFERENCE, true)) {
+            $this->payment_reference = null;
+        }
     }
 
     public function updatedLines($value, $key)
@@ -115,6 +141,24 @@ new class extends Component {
             'lines.*.lot_number' => 'nullable|string|max:100',
             'lines.*.expiration_date' => $isEntry ? 'nullable|date' : 'nullable',
             'lines.*.supply_batch_id' => 'nullable|exists:supply_batches,id',
+        ] + ($this->isPurchase() ? [
+            'total_amount' => 'required|numeric|min:0.01|max:99999999.99',
+            'payment_method' => 'required|in:' . implode(',', SupplyOrder::PAYMENT_METHODS),
+            'payment_reference' => (in_array($this->payment_method, SupplyOrder::METHODS_WITH_REFERENCE, true) ? 'required' : 'nullable') . '|string|max:100',
+        ] : []);
+    }
+
+    protected function messages()
+    {
+        return [
+            'total_amount.required' => 'Indique el monto total de la compra.',
+            'total_amount.numeric' => 'El monto total debe ser un número (ej. 150.50).',
+            'total_amount.min' => 'El monto total debe ser mayor que cero.',
+            'total_amount.max' => 'El monto total es demasiado grande.',
+            'payment_method.required' => 'Indique el método de pago.',
+            'payment_method.in' => 'Elija Efectivo, Pago Móvil o Transferencia.',
+            'payment_reference.required' => "Indique el número de referencia del {$this->payment_method}.",
+            'payment_reference.max' => 'El número de referencia no puede pasar de 100 caracteres.',
         ];
     }
 
@@ -159,6 +203,9 @@ new class extends Component {
                 'reference' => $this->reference,
                 'notes' => $this->notes,
                 'date' => $this->date,
+                'total_amount' => $this->isPurchase() ? $this->total_amount : null,
+                'payment_method' => $this->isPurchase() ? $this->payment_method : null,
+                'payment_reference' => $this->isPurchase() ? $this->payment_reference : null,
             ], $this->lines, Auth::user());
         } catch (\DomainException $e) {
             $this->addError('lines', $e->getMessage());
@@ -222,7 +269,10 @@ new class extends Component {
                         <td class="px-4 py-3 text-gray-700">{{ $order->reasonLabel() }}</td>
                         <td class="px-4 py-3 text-gray-700">
                             {{ $order->counterpart ?: '—' }}
-                            @if($order->reference)<div class="text-xs text-gray-500">Ref. {{ $order->reference }}</div>@endif
+                            @if($order->reference)<div class="text-xs text-gray-500">{{ $order->isPurchase() ? 'Factura' : 'Ref.' }} {{ $order->reference }}</div>@endif
+                            @if($order->total_amount !== null)
+                                <div class="text-xs font-semibold text-gray-700">${{ number_format($order->total_amount, 2) }} · {{ $order->paymentLabel() }}</div>
+                            @endif
                         </td>
                         <td class="px-4 py-3 text-center font-semibold">{{ (int) $order->items_sum_quantity }}</td>
                         <td class="px-4 py-3 whitespace-nowrap text-gray-600">{{ $order->user->name }}</td>
@@ -246,6 +296,11 @@ new class extends Component {
                 <div class="relative bg-white rounded-lg shadow-xl w-full max-w-sm p-6 text-center">
                     <h3 class="text-lg font-semibold text-gray-900">{{ $savedOrder->typeLabel() }} {{ $savedOrder->folio() }} registrada</h3>
                     <p class="text-sm text-gray-500 mt-1">El inventario ya fue actualizado.</p>
+                    @if($savedOrder->cash_movement_id)
+                        <p class="text-sm text-gray-700 mt-1">
+                            Egreso registrado en Caja: <strong>${{ number_format($savedOrder->total_amount, 2) }}</strong> · {{ $savedOrder->paymentLabel() }}
+                        </p>
+                    @endif
                     <div class="mt-5 flex justify-center gap-2">
                         <button wire:click="closeSaved" class="px-4 py-2 text-sm font-medium rounded-md border border-gray-300 text-gray-700 hover:bg-gray-50">Cerrar</button>
                         <a href="{{ route('supply-orders.print', $savedOrder) }}" target="_blank"
@@ -290,8 +345,8 @@ new class extends Component {
                                 @error('date') <span class="text-red-500 text-xs">{{ $message }}</span> @enderror
                             </div>
                             <div>
-                                <label class="block text-sm font-medium text-gray-700">N° de factura / acta / guía</label>
-                                <input type="text" wire:model="reference" placeholder="Opcional"
+                                <label for="order-reference" class="block text-sm font-medium text-gray-700">{{ $reason === 'compra' ? 'N° de factura' : 'N° de factura / acta / guía' }}</label>
+                                <input id="order-reference" type="text" wire:model="reference" placeholder="Opcional"
                                     class="mt-1 block w-full rounded-md border-gray-300 shadow-sm text-sm focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50">
                             </div>
                             @if($counterpartLabel)
@@ -303,6 +358,40 @@ new class extends Component {
                                 </div>
                             @endif
                         </div>
+
+                        {{-- Pago de la compra: se registra también como egreso en Caja --}}
+                        @if($isEntry && $reason === 'compra')
+                            <fieldset class="mt-4 border border-blue-200 bg-blue-50/40 rounded-lg p-3">
+                                <legend class="px-1 text-sm font-semibold text-gray-700">Pago de la compra</legend>
+                                <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                                    <div>
+                                        <label for="order-total" class="block text-sm font-medium text-gray-700">Monto total ($)</label>
+                                        <input id="order-total" type="number" step="0.01" min="0.01" inputmode="decimal" wire:model="total_amount" placeholder="0.00"
+                                            class="mt-1 block w-full rounded-md border-gray-300 shadow-sm text-sm focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50">
+                                        @error('total_amount') <span class="text-red-500 text-xs">{{ $message }}</span> @enderror
+                                    </div>
+                                    <div>
+                                        <label for="order-payment-method" class="block text-sm font-medium text-gray-700">Método de pago</label>
+                                        <select id="order-payment-method" wire:model.live="payment_method"
+                                            class="mt-1 block w-full rounded-md border-gray-300 shadow-sm text-sm focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50">
+                                            @foreach(\App\Models\SupplyOrder::PAYMENT_METHODS as $method)
+                                                <option value="{{ $method }}">{{ $method }}</option>
+                                            @endforeach
+                                        </select>
+                                        @error('payment_method') <span class="text-red-500 text-xs">{{ $message }}</span> @enderror
+                                    </div>
+                                    @if(in_array($payment_method, \App\Models\SupplyOrder::METHODS_WITH_REFERENCE, true))
+                                        <div>
+                                            <label for="order-payment-reference" class="block text-sm font-medium text-gray-700">N° de {{ $payment_method === 'Pago Móvil' ? 'pago móvil' : 'transferencia' }}</label>
+                                            <input id="order-payment-reference" type="text" wire:model="payment_reference" placeholder="Referencia de la operación"
+                                                class="mt-1 block w-full rounded-md border-gray-300 shadow-sm text-sm focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50">
+                                            @error('payment_reference') <span class="text-red-500 text-xs">{{ $message }}</span> @enderror
+                                        </div>
+                                    @endif
+                                </div>
+                                <p class="mt-2 text-xs text-gray-500">Al registrar la orden, este pago se anota como egreso en Caja ("Compra de Insumos").</p>
+                            </fieldset>
+                        @endif
 
                         {{-- Líneas --}}
                         <div class="mt-4 border border-gray-200 rounded-lg p-3">

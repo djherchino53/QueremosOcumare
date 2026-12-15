@@ -2,6 +2,7 @@
 
 namespace App\Actions;
 
+use App\Models\CashMovement;
 use App\Models\Supply;
 use App\Models\SupplyMovement;
 use App\Models\SupplyOrder;
@@ -11,6 +12,7 @@ use Illuminate\Support\Facades\DB;
 
 /**
  * Registra una orden de entrada o salida y actualiza el inventario por lote, todo o nada.
+ * Si es una entrada por compra, también registra el egreso en Caja por el monto total.
  *
  * @throws \DomainException si una salida no tiene existencia suficiente (no se guarda nada)
  */
@@ -21,7 +23,7 @@ class RegisterSupplyOrder
     }
 
     /**
-     * @param  array{type: string, reason: string, counterpart?: ?string, reference?: ?string, notes?: ?string, date: string}  $data
+     * @param  array{type: string, reason: string, counterpart?: ?string, reference?: ?string, notes?: ?string, date: string, total_amount?: mixed, payment_method?: ?string, payment_reference?: ?string}  $data
      * @param  array<int, array{supply_id: int, quantity: int, lot_number?: ?string, expiration_date?: ?string, supply_batch_id?: ?int}>  $lines
      */
     public function __invoke(array $data, array $lines, User $by): SupplyOrder
@@ -43,6 +45,10 @@ class RegisterSupplyOrder
                 'date' => $data['date'],
                 'user_id' => $by->id,
             ]);
+
+            if ($order->isPurchase()) {
+                $this->registerPayment($order, $data, $by);
+            }
 
             $reason = $order->reasonLabel();
             $description = $order->folio()
@@ -92,5 +98,38 @@ class RegisterSupplyOrder
 
             return $order;
         });
+    }
+
+    /** Monto y pago de la compra, y su egreso en Caja. */
+    private function registerPayment(SupplyOrder $order, array $data, User $by): void
+    {
+        $amount = round((float) ($data['total_amount'] ?? 0), 2);
+        $method = $data['payment_method'] ?? null;
+        if ($amount <= 0 || !in_array($method, SupplyOrder::PAYMENT_METHODS, true)) {
+            throw new \DomainException('Indique el monto total y el método de pago de la compra.');
+        }
+        $reference = in_array($method, SupplyOrder::METHODS_WITH_REFERENCE, true)
+            ? (trim((string) ($data['payment_reference'] ?? '')) ?: null)
+            : null;
+        if (in_array($method, SupplyOrder::METHODS_WITH_REFERENCE, true) && $reference === null) {
+            throw new \DomainException("Indique el número de referencia del {$method}.");
+        }
+
+        $order->fill(['total_amount' => $amount, 'payment_method' => $method, 'payment_reference' => $reference]);
+
+        $movement = CashMovement::create([
+            'amount' => $amount,
+            'type' => 'out',
+            'category' => SupplyOrder::CASH_CATEGORY,
+            'payment_method' => $order->paymentLabel(),
+            'description' => 'Compra de insumos ' . $order->folio()
+                . ($order->counterpart ? ' · Proveedor: ' . $order->counterpart : '')
+                . ($order->reference ? ' · Factura ' . $order->reference : ''),
+            'user_id' => $by->id,
+            'date' => $order->date,
+        ]);
+
+        $order->cash_movement_id = $movement->id;
+        $order->save();
     }
 }

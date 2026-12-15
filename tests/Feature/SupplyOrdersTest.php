@@ -186,8 +186,9 @@ class SupplyOrdersTest extends TestCase
             ->set('lines.0.lot_number', 'X1')
             ->set('lines.0.expiration_date', '2027-03-01')
             ->call('save')
-            ->assertHasErrors(['counterpart']) // compra exige proveedor
+            ->assertHasErrors(['counterpart', 'total_amount']) // compra exige proveedor y monto
             ->set('counterpart', 'Droguería Central')
+            ->set('total_amount', '120')
             ->call('save')
             ->assertHasNoErrors()
             ->assertSet('savedOrderId', fn ($id) => $id !== null);
