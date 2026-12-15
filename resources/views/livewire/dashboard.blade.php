@@ -392,9 +392,10 @@ new class extends Component {
                                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
                                             d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"></path>
                                     </svg>
+                                    @php $dayHours = $doc->doctorProfile->hoursFor($key); @endphp
                                     <span>
-                                        {{ $doc->doctorProfile->working_hours['start'] }} -
-                                        {{ $doc->doctorProfile->working_hours['end'] }}
+                                        {{ $dayHours['start'] ?? '' }} -
+                                        {{ $dayHours['end'] ?? '' }}
                                     </span>
                                 </div>
                             </div>

@@ -6,7 +6,9 @@ use Illuminate\Support\Facades\Auth;
 
 new class extends Component {
     public ?User $user = null;
-    public $bio, $professional_id, $working_days = [], $working_hours = ['start' => '08:00', 'end' => '16:00'];
+    public $bio, $professional_id;
+    /** ['monday' => ['active' => bool, 'start' => 'HH:MM', 'end' => 'HH:MM'], ...] */
+    public array $schedule = [];
     public $name, $email, $phone, $dni;
 
     public function mount(User $user = null)
@@ -28,12 +30,36 @@ new class extends Component {
         $profile = DoctorProfile::firstOrCreate(['user_id' => $this->user->id]);
         $this->bio = $profile->bio;
         $this->professional_id = $profile->professional_id;
-        $this->working_days = $profile->working_days ?? [];
-        $this->working_hours = $profile->working_hours ?? ['start' => '08:00', 'end' => '16:00'];
+        $current = $profile->schedule();
+        foreach (DoctorProfile::DAYS as $day => $label) {
+            $this->schedule[$day] = [
+                'active' => isset($current[$day]),
+                'start' => $current[$day]['start'] ?? DoctorProfile::DEFAULT_START,
+                'end' => $current[$day]['end'] ?? DoctorProfile::DEFAULT_END,
+            ];
+        }
     }
 
     public function save()
     {
+        $this->resetErrorBag();
+
+        $rules = [];
+        $messages = [];
+        foreach (DoctorProfile::DAYS as $day => $label) {
+            if (empty($this->schedule[$day]['active'])) {
+                continue;
+            }
+            $rules["schedule.$day.start"] = ['required', 'date_format:H:i'];
+            $rules["schedule.$day.end"] = ['required', 'date_format:H:i', "after:schedule.$day.start"];
+            $messages["schedule.$day.start.required"] = "$label: indique la hora de inicio.";
+            $messages["schedule.$day.start.date_format"] = "$label: la hora de inicio no es válida (use HH:MM).";
+            $messages["schedule.$day.end.required"] = "$label: indique la hora de cierre.";
+            $messages["schedule.$day.end.date_format"] = "$label: la hora de cierre no es válida (use HH:MM).";
+            $messages["schedule.$day.end.after"] = "$label: la hora de cierre debe ser posterior a la de inicio.";
+        }
+        $this->validate($rules, $messages);
+
         $this->user->update([
             'phone' => $this->phone,
             'dni' => $this->dni,
@@ -43,8 +69,7 @@ new class extends Component {
         $profile->update([
             'bio' => $this->bio,
             'professional_id' => $this->professional_id,
-            'working_days' => $this->working_days,
-            'working_hours' => $this->working_hours,
+            ...DoctorProfile::scheduleAttributes($this->schedule),
         ]);
 
         session()->flash('message', 'Perfil actualizado correctamente.');
@@ -163,46 +188,52 @@ new class extends Component {
                         Horario de Atención
                     </h3>
 
-                    <div class="space-y-4">
-                        <span class="block text-[10px] font-bold text-gray-700 mb-1 tracking-tight uppercase">Días de
-                            Atención</span>
-                        <div class="grid grid-cols-2 gap-2">
-                            @foreach([
-                                'monday' => 'Lunes', 
-                                'tuesday' => 'Martes', 
-                                'wednesday' => 'Miércoles', 
-                                'thursday' => 'Jueves', 
-                                'friday' => 'Viernes', 
-                                'saturday' => 'Sábado'
-                                //, 'sunday' => 'Domingo'
-                                ] as $key => $label)
-                                <label
-                                    class="flex items-center gap-2 p-2 rounded-xl border border-gray-100 hover:bg-indigo-50 transition cursor-pointer group {{ in_array($key, $working_days) ? 'bg-indigo-50 border-indigo-200' : '' }}">
-                                    <input type="checkbox" wire:model="working_days" value="{{ $key }}"
-                                        class="rounded text-indigo-600 focus:ring-indigo-500 h-3 w-3">
-                                    <span
-                                        class="text-[10px] font-semibold text-gray-600 group-hover:text-indigo-900 transition">{{ $label }}</span>
-                                </label>
-                            @endforeach
-                        </div>
+                    <div class="space-y-3">
+                        <p class="text-xs text-gray-500">Marque los días en que atiende e indique el horario de cada
+                            uno.</p>
 
-                        <div class="grid grid-cols-1 gap-4 pt-4">
-                            <div>
-                                <label
-                                    class="block text-[10px] font-bold text-gray-700 mb-1 tracking-tight uppercase">Hora
-                                    Inicio</label>
-                                <input type="time" wire:model="working_hours.start"
-                                    class="w-full rounded-xl border-gray-200 focus:ring-indigo-500 focus:border-indigo-500 shadow-sm uppercase text-[10px]">
+                        @foreach(\App\Models\DoctorProfile::DAYS as $key => $label)
+                            @php $active = !empty($schedule[$key]['active']); @endphp
+                            <div wire:key="day-{{ $key }}"
+                                class="p-3 rounded-xl border transition {{ $active ? 'bg-indigo-50 border-indigo-200' : 'border-gray-100' }}">
+                                <label class="flex items-center gap-2 cursor-pointer">
+                                    <input type="checkbox" wire:model.live="schedule.{{ $key }}.active"
+                                        class="rounded text-indigo-600 focus:ring-indigo-500 h-4 w-4">
+                                    <span
+                                        class="text-xs font-bold uppercase {{ $active ? 'text-indigo-900' : 'text-gray-500' }}">{{ $label }}</span>
+                                    @unless($active)
+                                        <span class="ml-auto text-[10px] text-gray-400 uppercase">No atiende</span>
+                                    @endunless
+                                </label>
+
+                                @if($active)
+                                    <div class="grid grid-cols-2 gap-2 mt-2">
+                                        <div>
+                                            <label for="start-{{ $key }}"
+                                                class="block text-[10px] font-bold text-gray-600 mb-1 uppercase">Desde</label>
+                                            <input type="time" id="start-{{ $key }}"
+                                                wire:model="schedule.{{ $key }}.start"
+                                                class="w-full rounded-lg border-gray-200 focus:ring-indigo-500 focus:border-indigo-500 shadow-sm text-xs">
+                                        </div>
+                                        <div>
+                                            <label for="end-{{ $key }}"
+                                                class="block text-[10px] font-bold text-gray-600 mb-1 uppercase">Hasta</label>
+                                            <input type="time" id="end-{{ $key }}"
+                                                wire:model="schedule.{{ $key }}.end"
+                                                class="w-full rounded-lg border-gray-200 focus:ring-indigo-500 focus:border-indigo-500 shadow-sm text-xs">
+                                        </div>
+                                    </div>
+                                    @error("schedule.$key.start")
+                                        <p class="mt-1 text-xs text-red-600">{{ $message }}</p>
+                                    @enderror
+                                    @error("schedule.$key.end")
+                                        <p class="mt-1 text-xs text-red-600">{{ $message }}</p>
+                                    @enderror
+                                @endif
                             </div>
-                            <div>
-                                <label
-                                    class="block text-[10px] font-bold text-gray-700 mb-1 tracking-tight uppercase">Hora
-                                    Cierre</label>
-                                <input type="time" wire:model="working_hours.end"
-                                    class="w-full rounded-xl border-gray-200 focus:ring-indigo-500 focus:border-indigo-500 shadow-sm uppercase text-[10px]">
-                            </div>
-                        </div>
+                        @endforeach
                     </div>
+
                 </div>
 
                 <!-- Botón de Guardado -->
