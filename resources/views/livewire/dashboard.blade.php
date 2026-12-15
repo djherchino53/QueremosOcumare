@@ -157,16 +157,17 @@ new class extends Component {
     <h1 class="text-xl md:text-3xl font-bold text-gray-800 mb-6">Hola, {{ auth()->user()->name }}</h1>
 
     <!-- Stats Grid -->
-    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
+    {{-- En celular: cuadrícula 2x2 compacta; desde tablet (md) se ve igual que siempre --}}
+    <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-6 mb-6 md:mb-8">
         <!-- Card 1: Citas Hoy -->
         <a href="{{ route('appointments.index') }}" wire:navigate
-            class="bg-white p-6 rounded-lg shadow-sm border border-gray-100 flex items-center justify-between hover:shadow-md transition cursor-pointer group">
-            <div>
-                <h3 class="text-gray-500 text-sm font-medium group-hover:text-indigo-600 transition">Citas Hoy</h3>
-                <p class="text-3xl font-bold text-indigo-600 mt-2">{{ $stats['appointments_today'] }}</p>
+            class="bg-white p-3 md:p-6 rounded-lg shadow-sm border border-gray-100 flex items-center justify-between gap-2 min-w-0 hover:shadow-md transition cursor-pointer group">
+            <div class="min-w-0">
+                <h3 class="text-gray-500 text-xs md:text-sm leading-tight font-medium group-hover:text-indigo-600 transition">Citas Hoy</h3>
+                <p class="text-2xl md:text-3xl font-bold text-indigo-600 mt-1 md:mt-2">{{ $stats['appointments_today'] }}</p>
             </div>
-            <div class="p-3 bg-indigo-50 rounded-full text-indigo-600 group-hover:bg-indigo-100 transition">
-                <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <div class="p-2 md:p-3 shrink-0 bg-indigo-50 rounded-full text-indigo-600 group-hover:bg-indigo-100 transition">
+                <svg class="w-5 h-5 md:w-6 md:h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
                         d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z">
                     </path>
@@ -176,14 +177,14 @@ new class extends Component {
 
         <!-- Card 2: Citas Pendientes -->
         <a href="{{ route('appointments.index') }}" wire:navigate
-            class="bg-white p-6 rounded-lg shadow-sm border border-gray-100 flex items-center justify-between hover:shadow-md transition cursor-pointer group">
-            <div>
-                <h3 class="text-gray-500 text-sm font-medium group-hover:text-orange-600 transition">Citas Pendientes
+            class="bg-white p-3 md:p-6 rounded-lg shadow-sm border border-gray-100 flex items-center justify-between gap-2 min-w-0 hover:shadow-md transition cursor-pointer group">
+            <div class="min-w-0">
+                <h3 class="text-gray-500 text-xs md:text-sm leading-tight font-medium group-hover:text-orange-600 transition">Citas Pendientes
                 </h3>
-                <p class="text-3xl font-bold text-orange-500 mt-2">{{ $stats['appointments_pending'] }}</p>
+                <p class="text-2xl md:text-3xl font-bold text-orange-500 mt-1 md:mt-2">{{ $stats['appointments_pending'] }}</p>
             </div>
-            <div class="p-3 bg-orange-50 rounded-full text-orange-600 group-hover:bg-orange-100 transition">
-                <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <div class="p-2 md:p-3 shrink-0 bg-orange-50 rounded-full text-orange-600 group-hover:bg-orange-100 transition">
+                <svg class="w-5 h-5 md:w-6 md:h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
                         d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"></path>
                 </svg>
@@ -192,17 +193,17 @@ new class extends Component {
 
         <!-- Card 3: Pacientes -->
         <a href="{{ $isDoctor ? route('medical-histories.index') : route('patients.index') }}" wire:navigate
-            class="bg-white p-6 rounded-lg shadow-sm border border-gray-100 flex items-center justify-between hover:shadow-md transition cursor-pointer group">
-            <div>
-                <h3 class="text-gray-500 text-sm font-medium group-hover:text-green-600 transition">
+            class="bg-white p-3 md:p-6 rounded-lg shadow-sm border border-gray-100 flex items-center justify-between gap-2 min-w-0 hover:shadow-md transition cursor-pointer group">
+            <div class="min-w-0">
+                <h3 class="text-gray-500 text-xs md:text-sm leading-tight font-medium group-hover:text-green-600 transition">
                     {{ $isDoctor ? 'Pacientes Atendidos' : 'Pacientes Totales' }}
                 </h3>
-                <p class="text-3xl font-bold text-gray-800 mt-2">
+                <p class="text-2xl md:text-3xl font-bold text-gray-800 mt-1 md:mt-2">
                     {{ $isDoctor ? $stats['patients_attended'] : $stats['total_patients'] }}
                 </p>
             </div>
-            <div class="p-3 bg-green-50 rounded-full text-green-600 group-hover:bg-green-100 transition">
-                <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <div class="p-2 md:p-3 shrink-0 bg-green-50 rounded-full text-green-600 group-hover:bg-green-100 transition">
+                <svg class="w-5 h-5 md:w-6 md:h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
                         d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283-.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z">
                     </path>
@@ -213,13 +214,13 @@ new class extends Component {
         @if (in_array(auth()->user()->role, ['super_admin', 'admin', 'pharmacist', 'nurse']))
             <!-- Card 4: Insumos -->
             <a href="{{ route('supplies.index') }}" wire:navigate
-                class="bg-white p-6 rounded-lg shadow-sm border border-gray-100 flex items-center justify-between hover:shadow-md transition cursor-pointer group">
-                <div>
-                    <h3 class="text-gray-500 text-sm font-medium group-hover:text-red-600 transition">Insumos Críticos</h3>
-                    <p class="text-3xl font-bold text-red-600 mt-2">{{ $stats['critical_supplies'] }}</p>
+                class="bg-white p-3 md:p-6 rounded-lg shadow-sm border border-gray-100 flex items-center justify-between gap-2 min-w-0 hover:shadow-md transition cursor-pointer group">
+                <div class="min-w-0">
+                    <h3 class="text-gray-500 text-xs md:text-sm leading-tight font-medium group-hover:text-red-600 transition">Insumos Críticos</h3>
+                    <p class="text-2xl md:text-3xl font-bold text-red-600 mt-1 md:mt-2">{{ $stats['critical_supplies'] }}</p>
                 </div>
-                <div class="p-3 bg-red-50 rounded-full text-red-600 group-hover:bg-red-100 transition">
-                    <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <div class="p-2 md:p-3 shrink-0 bg-red-50 rounded-full text-red-600 group-hover:bg-red-100 transition">
+                    <svg class="w-5 h-5 md:w-6 md:h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
                             d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z">
                         </path>
