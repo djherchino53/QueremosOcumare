@@ -27,6 +27,11 @@ class User extends Authenticatable
         'is_active',
     ];
 
+    public function staffMember()
+    {
+        return $this->hasOne(StaffMember::class);
+    }
+
     public function scopeActive($query)
     {
         return $query->where('is_active', true);

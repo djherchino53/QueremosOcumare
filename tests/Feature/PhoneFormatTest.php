@@ -71,7 +71,7 @@ class PhoneFormatTest extends TestCase
             ->set('name', 'Ana Recepción')
             ->set('email', 'ana@example.com')
             ->set('password', 'secreto123')
-            ->set('role', 'receptionist')
+            ->set('staffCategory', 'collaborator')->set('staffPosition', 'Secretaria')
             ->set('phone', $phone)
             ->call('save');
 

@@ -32,13 +32,14 @@ class UserDoctorSpecialtyTest extends TestCase
             ->set('name', 'Dra. Rosa Terán')
             ->set('email', 'rosa@example.com')
             ->set('password', 'secreto123')
-            ->set('role', $role);
+            ->set('staffCategory', ['doctor' => 'medical', 'admin' => 'directive'][$role] ?? 'collaborator')
+            ->set('staffPosition', ['doctor' => 'Médico', 'receptionist' => 'Secretaria', 'nurse' => 'Enfermera', 'admin' => 'Administrador', 'staff' => 'Personal de limpieza'][$role]);
     }
 
-    public function test_specialties_appear_only_when_role_is_doctor(): void
+    public function test_specialties_appear_only_when_position_is_doctor(): void
     {
         $this->newUserForm('receptionist')->assertDontSee('Especialidad(es)')
-            ->set('role', 'doctor')->assertSee('Especialidad(es)')->assertSee('Cardiología');
+            ->set('staffCategory', 'medical')->assertSee('Especialidad(es)')->assertSee('Cardiología');
     }
 
     public function test_creating_a_doctor_requires_at_least_one_specialty(): void
@@ -110,7 +111,7 @@ class UserDoctorSpecialtyTest extends TestCase
         Volt::actingAs($this->admin)
             ->test('users.index')
             ->call('edit', $doctor->id)
-            ->set('role', 'admin')
+            ->set('staffCategory', 'directive')->set('staffPosition', 'Administrador')
             ->set('specialtyIds', [])
             ->call('save')
             ->assertHasNoErrors();
@@ -118,12 +119,12 @@ class UserDoctorSpecialtyTest extends TestCase
         $this->assertSame([$this->cardio->id], $doctor->fresh()->specialties->pluck('id')->all());
     }
 
-    public function test_error_clears_when_role_changes_or_form_reopens(): void
+    public function test_error_clears_when_type_changes_or_form_reopens(): void
     {
         $this->newUserForm('doctor')
             ->call('save')
             ->assertHasErrors('specialtyIds')
-            ->set('role', 'staff')
+            ->set('staffCategory', 'collaborator')->set('staffPosition', 'Personal de limpieza')
             ->assertHasNoErrors('specialtyIds')
             ->call('openModal')
             ->assertHasNoErrors();

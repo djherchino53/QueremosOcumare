@@ -105,6 +105,10 @@ new class extends Component { };
                     class="flex items-center px-4 py-2 text-sm font-medium rounded-md hover:bg-indigo-50 hover:text-indigo-600 {{ request()->routeIs('cash.*') ? 'bg-indigo-50 text-indigo-600' : '' }}">
                     <span class="ml-2">Caja y Finanzas</span>
                 </a>
+                <a href="{{ route('staff-payments.index') }}" wire:navigate
+                    class="flex items-center px-4 py-2 text-sm font-medium rounded-md hover:bg-indigo-50 hover:text-indigo-600 {{ request()->routeIs('staff-payments.*') ? 'bg-indigo-50 text-indigo-600' : '' }}">
+                    <span class="ml-2">Pagos al Personal</span>
+                </a>
             @endif
 
             {{-- REPORTES --}}

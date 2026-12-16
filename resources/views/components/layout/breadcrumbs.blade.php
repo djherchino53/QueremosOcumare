@@ -14,6 +14,7 @@
             'medical-doctors' => 'Médicos',
             'consulting-rooms' => 'Consultorios',
             'cash' => 'Caja',
+            'staff-payments' => 'Pagos al Personal',
             'reports' => 'Reportes',
             'supplies' => 'Insumos',
             'supply-orders' => 'Órdenes de Entrada y Salida',

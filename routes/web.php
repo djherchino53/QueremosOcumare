@@ -8,6 +8,7 @@ use Illuminate\Support\Facades\Auth;
 use App\Http\Controllers\MedicalHistoryDocumentController;
 use App\Http\Controllers\DeliveryReportController;
 use App\Http\Controllers\SupplyOrderController;
+use App\Http\Controllers\StaffPaymentController;
 
 Route::get('/', function () {
     return redirect()->route('login');
@@ -42,6 +43,8 @@ Route::middleware(['auth'])->group(function () {
         Volt::route('/medical-doctors', 'medical-doctors.index')->name('medical-doctors.index');
         Volt::route('/consulting-rooms', 'consulting-rooms.index')->name('consulting-rooms.index');
         Volt::route('/cash', 'cash.index')->name('cash.index');
+        Volt::route('/staff-payments', 'staff-payments.index')->name('staff-payments.index');
+        Route::get('/staff-payments/{payment}/print', [StaffPaymentController::class, 'print'])->name('staff-payments.print');
         Volt::route('/reports', 'reports.index')->name('reports.index');
     });
 
