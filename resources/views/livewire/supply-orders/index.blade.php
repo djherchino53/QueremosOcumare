@@ -25,6 +25,15 @@ new class extends Component {
 
     public ?int $savedOrderId = null;
 
+    // Alta rápida de un insumo que aún no está en el catálogo (solo en órdenes de entrada).
+    public bool $showNewSupply = false;
+    public ?int $newSupplyLine = null;
+    public array $newSupply = [];
+    public ?string $newSupplyNotice = null;
+
+    // Filtro por tipo de la lista de insumos de las líneas ('' = todos, 'none' = sin clasificar).
+    public string $lineTypeFilter = '';
+
     public function mount()
     {
         $new = request()->query('nueva');
@@ -51,7 +60,13 @@ new class extends Component {
 
         return [
             'orders' => $orders,
-            'supplies' => $this->isFormOpen ? Supply::orderBy('name')->get(['id', 'name', 'type', 'strength', 'strength_unit', 'quantity']) : collect(),
+            // Los ya elegidos en alguna línea se mantienen en la lista aunque no sean del tipo filtrado.
+            'supplies' => $this->isFormOpen
+                ? Supply::when($this->lineTypeFilter !== '', fn ($q) => $q->where(fn ($q) => $q
+                        ->where(fn ($q) => $this->lineTypeFilter === 'none' ? $q->whereNull('type') : $q->where('type', $this->lineTypeFilter))
+                        ->orWhereIn('id', $supplyIds)))
+                    ->orderBy('name')->get(['id', 'name', 'type', 'strength', 'strength_unit', 'quantity'])
+                : collect(),
             // Lotes con existencia de los insumos elegidos, para escoger de cuál sale (opcional).
             'batchesBySupply' => $this->isFormOpen && $this->type === SupplyOrder::TYPE_OUT
                 ? SupplyBatch::whereIn('supply_id', $supplyIds)->where('quantity', '>', 0)
@@ -71,7 +86,8 @@ new class extends Component {
         $this->authorizeManage();
         abort_unless(in_array($type, [SupplyOrder::TYPE_IN, SupplyOrder::TYPE_OUT], true), 404);
 
-        $this->reset(['reason', 'counterpart', 'reference', 'notes', 'lines', 'savedOrderId', 'total_amount', 'payment_method', 'payment_reference']);
+        $this->reset(['reason', 'counterpart', 'reference', 'notes', 'lines', 'savedOrderId', 'total_amount', 'payment_method', 'payment_reference',
+            'showNewSupply', 'newSupplyLine', 'newSupply', 'newSupplyNotice', 'lineTypeFilter']);
         $this->resetValidation();
         $this->type = $type;
         $this->date = today(config('app.local_timezone'))->format('Y-m-d');
@@ -93,6 +109,67 @@ new class extends Component {
     {
         unset($this->lines[$index]);
         $this->lines = array_values($this->lines);
+        $this->newSupplyLine = null; // las líneas se renumeran: el insumo nuevo irá a la primera vacía
+    }
+
+    /** Abre el alta de insumo; $line es la línea donde quedará elegido (si no, la primera vacía). */
+    public function openNewSupply(?int $line = null): void
+    {
+        $this->authorizeManage();
+        abort_unless($this->type === SupplyOrder::TYPE_IN, 404);
+
+        // Si hay un tipo filtrado, el insumo nuevo empieza con ese tipo.
+        $presetType = array_key_exists($this->lineTypeFilter, Supply::TYPES) ? $this->lineTypeFilter : '';
+        $this->newSupply = ['name' => '', 'type' => $presetType, 'active_ingredient' => '', 'strength' => '', 'strength_unit' => 'mg', 'min_stock' => 10, 'description' => ''];
+        $this->newSupplyLine = $line !== null && isset($this->lines[$line]) ? $line : null;
+        $this->newSupplyNotice = null;
+        $this->resetErrorBag(array_map(fn ($f) => "newSupply.$f", array_keys($this->newSupply)));
+        $this->showNewSupply = true;
+    }
+
+    public function cancelNewSupply(): void
+    {
+        $this->showNewSupply = false;
+        $this->resetErrorBag(array_map(fn ($f) => "newSupply.$f", array_keys($this->newSupply)));
+    }
+
+    public function updatedNewSupplyType(): void
+    {
+        $this->resetErrorBag(['newSupply.active_ingredient', 'newSupply.strength', 'newSupply.strength_unit']);
+    }
+
+    /** Crea el insumo (sin existencia; la trae esta orden) y lo deja elegido en la línea. */
+    public function createSupply(): void
+    {
+        $this->authorizeManage();
+        abort_unless($this->type === SupplyOrder::TYPE_IN && $this->showNewSupply, 404);
+        $this->resetErrorBag(array_map(fn ($f) => "newSupply.$f", array_keys($this->newSupply)));
+
+        $this->validate(
+            Supply::validationRules($this->newSupply['type'] ?? null, 'newSupply.'),
+            Supply::validationMessages('newSupply.'),
+        );
+
+        if ($existing = Supply::sameName($this->newSupply['name'])) {
+            $this->addError('newSupply.name', "Ya existe \"{$existing->name}\" en el catálogo: elíjalo en la lista en vez de crearlo de nuevo.");
+            return;
+        }
+
+        $supply = Supply::create(Supply::attributesFromForm($this->newSupply) + ['quantity' => 0]);
+
+        $line = $this->newSupplyLine
+            ?? collect($this->lines)->search(fn ($l) => blank($l['supply_id']));
+        if ($line === false || !isset($this->lines[$line])) {
+            $this->addLine();
+            $line = array_key_last($this->lines);
+        }
+        $this->lines[$line]['supply_id'] = $supply->id;
+        $this->lines[$line]['supply_batch_id'] = '';
+        $this->resetErrorBag("lines.$line.supply_id");
+
+        $this->showNewSupply = false;
+        $this->newSupplyLine = null;
+        $this->newSupplyNotice = "Insumo \"{$supply->name}\" ({$supply->typeLabel()}) creado y agregado a la orden.";
     }
 
     private function isPurchase(): bool
@@ -406,9 +483,97 @@ new class extends Component {
                         <div class="mt-4 border border-gray-200 rounded-lg p-3">
                             <div class="flex justify-between items-center mb-2">
                                 <p class="text-sm font-semibold text-gray-700">Medicamentos e insumos</p>
-                                <button type="button" wire:click="addLine"
-                                    class="text-xs font-semibold px-2.5 py-1.5 rounded-md bg-gray-50 text-gray-700 border border-gray-200 hover:bg-gray-100">+ Agregar línea</button>
+                                <div class="flex flex-wrap items-center gap-2">
+                                    <label for="line-type-filter" class="text-xs font-medium text-gray-600">Tipo</label>
+                                    <select id="line-type-filter" wire:model.live="lineTypeFilter"
+                                        class="rounded-md border-gray-300 shadow-sm text-xs py-1.5 focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50">
+                                        <option value="">Todos</option>
+                                        @foreach(\App\Models\Supply::TYPES as $key => $label)
+                                            <option value="{{ $key }}">{{ $label }}</option>
+                                        @endforeach
+                                        <option value="none">Sin clasificar</option>
+                                    </select>
+                                    @if($isEntry)
+                                        <button type="button" wire:click="openNewSupply"
+                                            class="text-xs font-semibold px-2.5 py-1.5 rounded-md bg-blue-50 text-blue-700 border border-blue-200 hover:bg-blue-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500">+ Nuevo insumo</button>
+                                    @endif
+                                    <button type="button" wire:click="addLine"
+                                        class="text-xs font-semibold px-2.5 py-1.5 rounded-md bg-gray-50 text-gray-700 border border-gray-200 hover:bg-gray-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">+ Agregar línea</button>
+                                </div>
                             </div>
+                            @if($newSupplyNotice)
+                                <p class="text-xs px-2 py-1.5 mb-2 rounded bg-green-50 text-green-800 border border-green-200" role="status">{{ $newSupplyNotice }}</p>
+                            @endif
+
+                            @if($isEntry && $showNewSupply)
+                                @php $nsMedication = ($newSupply['type'] ?? '') === \App\Models\Supply::TYPE_MEDICATION; @endphp
+                                <div class="mb-3 p-3 rounded-lg border border-blue-200 bg-blue-50/50 space-y-3" role="group" aria-labelledby="ns-title">
+                                    <div>
+                                        <p id="ns-title" class="text-sm font-semibold text-blue-900">Nuevo insumo</p>
+                                        <p class="text-xs text-gray-600">Se agrega al catálogo de Control de Insumos sin existencia; su stock entra con esta orden.</p>
+                                    </div>
+                                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                        <div>
+                                            <label for="ns-name" class="block text-xs font-medium text-gray-700">Nombre</label>
+                                            <input id="ns-name" type="text" wire:model="newSupply.name" placeholder="Ej: Amoxicilina 500 mg cápsulas"
+                                                class="mt-1 block w-full rounded-md border-gray-300 shadow-sm text-sm focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50">
+                                            @error('newSupply.name') <span class="text-red-500 text-xs">{{ $message }}</span> @enderror
+                                        </div>
+                                        <div>
+                                            <label for="ns-type" class="block text-xs font-medium text-gray-700">Tipo</label>
+                                            <select id="ns-type" wire:model.live="newSupply.type"
+                                                class="mt-1 block w-full rounded-md border-gray-300 shadow-sm text-sm focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50">
+                                                <option value="">Seleccione…</option>
+                                                @foreach(\App\Models\Supply::TYPES as $key => $label)
+                                                    <option value="{{ $key }}">{{ $label }}</option>
+                                                @endforeach
+                                            </select>
+                                            @error('newSupply.type') <span class="text-red-500 text-xs">{{ $message }}</span> @enderror
+                                        </div>
+                                        @if($nsMedication)
+                                            <div>
+                                                <label for="ns-ingredient" class="block text-xs font-medium text-gray-700">Principio activo</label>
+                                                <input id="ns-ingredient" type="text" wire:model="newSupply.active_ingredient" placeholder="Ej: Amoxicilina"
+                                                    class="mt-1 block w-full rounded-md border-gray-300 shadow-sm text-sm focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50">
+                                                @error('newSupply.active_ingredient') <span class="text-red-500 text-xs">{{ $message }}</span> @enderror
+                                            </div>
+                                            <div class="grid grid-cols-3 gap-2">
+                                                <div class="col-span-2">
+                                                    <label for="ns-strength" class="block text-xs font-medium text-gray-700">Concentración</label>
+                                                    <input id="ns-strength" type="number" step="0.01" min="0" inputmode="decimal" wire:model="newSupply.strength" placeholder="Ej: 500"
+                                                        class="mt-1 block w-full rounded-md border-gray-300 shadow-sm text-sm focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50">
+                                                </div>
+                                                <div>
+                                                    <label for="ns-unit" class="block text-xs font-medium text-gray-700">Unidad</label>
+                                                    <select id="ns-unit" wire:model="newSupply.strength_unit"
+                                                        class="mt-1 block w-full rounded-md border-gray-300 shadow-sm text-sm focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50">
+                                                        @foreach(\App\Models\Supply::STRENGTH_UNITS as $unit)
+                                                            <option value="{{ $unit }}">{{ $unit }}</option>
+                                                        @endforeach
+                                                    </select>
+                                                </div>
+                                                <div class="col-span-3">
+                                                    @error('newSupply.strength') <span class="text-red-500 text-xs">{{ $message }}</span> @enderror
+                                                    @error('newSupply.strength_unit') <span class="text-red-500 text-xs">{{ $message }}</span> @enderror
+                                                </div>
+                                            </div>
+                                            <p class="sm:col-span-2 text-xs text-blue-800">Es medicamento: en esta orden deberá indicar la fecha de vencimiento de su lote.</p>
+                                        @endif
+                                        <div>
+                                            <label for="ns-min" class="block text-xs font-medium text-gray-700">Stock mínimo para reposición</label>
+                                            <input id="ns-min" type="number" min="0" step="1" wire:model="newSupply.min_stock"
+                                                class="mt-1 block w-full rounded-md border-gray-300 shadow-sm text-sm focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50">
+                                            @error('newSupply.min_stock') <span class="text-red-500 text-xs">{{ $message }}</span> @enderror
+                                        </div>
+                                    </div>
+                                    <div class="flex justify-end gap-2">
+                                        <button type="button" wire:click="cancelNewSupply"
+                                            class="px-3 py-1.5 text-xs font-medium rounded-md border border-gray-300 bg-white text-gray-700 hover:bg-gray-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">Cancelar</button>
+                                        <button type="button" wire:click="createSupply"
+                                            class="px-3 py-1.5 text-xs font-semibold rounded-md bg-blue-600 text-white hover:bg-blue-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500">Crear y agregar a la orden</button>
+                                    </div>
+                                </div>
+                            @endif
                             @if(!$isEntry)
                                 <p class="text-xs text-gray-500 mb-2">Si no eliges lote, se descuenta primero el que vence antes.</p>
                             @endif
@@ -424,6 +589,10 @@ new class extends Component {
                                                 <option value="{{ $supply->id }}">{{ $supply->name }}{{ $supply->isMedication() && $supply->strengthLabel() && !str_contains(mb_strtolower($supply->name), mb_strtolower($supply->strengthLabel())) ? ' ' . $supply->strengthLabel() : '' }}{{ $isEntry ? '' : ' (existencia: ' . $supply->quantity . ')' }}</option>
                                             @endforeach
                                         </select>
+                                        @if($isEntry && !$line['supply_id'])
+                                            <button type="button" wire:click="openNewSupply({{ $i }})"
+                                                class="mt-0.5 text-[11px] font-semibold text-blue-700 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 rounded">¿No está en la lista? Crear insumo</button>
+                                        @endif
                                         @error("lines.$i.supply_id") <span class="text-red-500 text-xs">{{ $message }}</span> @enderror
                                     </div>
                                     <div class="col-span-4 sm:col-span-2">

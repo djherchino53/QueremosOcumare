@@ -41,40 +41,12 @@ new class extends Component {
 
     public function rules()
     {
-        $isMedication = $this->type === Supply::TYPE_MEDICATION;
-
-        return [
-            'name' => 'required|min:3|max:255',
-            'type' => ['required', \Illuminate\Validation\Rule::in(array_keys(Supply::TYPES))],
-            'active_ingredient' => $isMedication ? ['required', 'string', 'min:2', 'max:255'] : ['nullable'],
-            'strength' => $isMedication ? ['required', 'numeric', 'gt:0', 'max:99999999'] : ['nullable'],
-            'strength_unit' => $isMedication ? ['required', \Illuminate\Validation\Rule::in(Supply::STRENGTH_UNITS)] : ['nullable'],
-            'min_stock' => ['required', 'integer', 'min:0', 'max:1000000'],
-            'description' => 'nullable|string',
-        ];
+        return Supply::validationRules($this->type);
     }
 
     public function messages()
     {
-        return [
-            'name.required' => 'Indique el nombre del insumo.',
-            'name.min' => 'El nombre debe tener al menos 3 caracteres.',
-            'type.required' => 'Seleccione el tipo de insumo.',
-            'type.in' => 'Seleccione un tipo de insumo válido.',
-            'active_ingredient.required' => 'Indique el principio activo del medicamento.',
-            'active_ingredient.min' => 'El principio activo debe tener al menos 2 caracteres.',
-            'active_ingredient.max' => 'El principio activo no puede pasar de 255 caracteres.',
-            'strength.required' => 'Indique la concentración del medicamento (por ejemplo 500).',
-            'strength.numeric' => 'La concentración debe ser un número (use punto para decimales, p. ej. 2.5).',
-            'strength.gt' => 'La concentración debe ser mayor que 0.',
-            'strength.max' => 'La concentración es demasiado grande.',
-            'strength_unit.required' => 'Seleccione la unidad (mg, ml...).',
-            'strength_unit.in' => 'Seleccione una unidad válida.',
-            'min_stock.required' => 'Indique el stock mínimo para reposición (0 si no aplica).',
-            'min_stock.integer' => 'El stock mínimo debe ser un número entero.',
-            'min_stock.min' => 'El stock mínimo no puede ser negativo.',
-            'min_stock.max' => 'El stock mínimo es demasiado grande.',
-        ];
+        return Supply::validationMessages();
     }
 
     public function updatedType()
@@ -124,16 +96,15 @@ new class extends Component {
         $this->authorizeRoles($this->isEditMode ? ['super_admin', 'admin'] : ['super_admin', 'admin', 'pharmacist']);
         $this->validate();
 
-        $isMedication = $this->type === Supply::TYPE_MEDICATION;
-        $data = [
-            'name' => trim($this->name),
+        $data = Supply::attributesFromForm([
+            'name' => $this->name,
             'type' => $this->type,
-            'active_ingredient' => $isMedication ? trim($this->active_ingredient) : null,
-            'strength' => $isMedication ? $this->strength : null,
-            'strength_unit' => $isMedication ? $this->strength_unit : null,
-            'min_stock' => (int) $this->min_stock,
+            'active_ingredient' => $this->active_ingredient,
+            'strength' => $this->strength,
+            'strength_unit' => $this->strength_unit,
+            'min_stock' => $this->min_stock,
             'description' => $this->description,
-        ];
+        ]);
 
         if ($this->isEditMode) {
             Supply::findOrFail($this->supplyId)->update($data);
