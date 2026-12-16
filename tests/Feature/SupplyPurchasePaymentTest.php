@@ -17,14 +17,14 @@ class SupplyPurchasePaymentTest extends TestCase
 {
     use RefreshDatabase;
 
-    private User $pharmacist;
+    private User $manager;
     private Supply $supply;
 
     protected function setUp(): void
     {
         parent::setUp();
         Carbon::setTestNow(Carbon::parse('2026-12-15 15:00', 'America/Caracas')->utc());
-        $this->pharmacist = User::factory()->create(['role' => 'pharmacist']);
+        $this->manager = User::factory()->create(['role' => 'admin']);
         $this->supply = Supply::create(['name' => 'Gasas estériles', 'type' => 'medical_supply']);
     }
 
@@ -37,7 +37,7 @@ class SupplyPurchasePaymentTest extends TestCase
     /** Formulario de compra con proveedor, factura y una línea; falta el pago. */
     private function purchaseForm()
     {
-        return Volt::actingAs($this->pharmacist)->test('supply-orders.index')
+        return Volt::actingAs($this->manager)->test('supply-orders.index')
             ->call('openForm', 'in')
             ->set('reason', 'compra')
             ->set('counterpart', 'Droguería Central')
@@ -104,36 +104,92 @@ class SupplyPurchasePaymentTest extends TestCase
         $this->assertSame(0, CashMovement::count());
     }
 
-    public function test_donations_and_exits_ask_no_payment_and_touch_no_cash(): void
+    public function test_amount_is_visible_on_every_new_order(): void
     {
-        // Donación: no aparece la sección y aunque quede un monto escrito, no se guarda.
-        Volt::actingAs($this->pharmacist)->test('supply-orders.index')
+        foreach (['in', 'out'] as $type) {
+            Volt::actingAs($this->manager)->test('supply-orders.index')
+                ->call('openForm', $type)
+                ->assertSet('reason', '')
+                ->assertSeeHtml('id="order-total"')
+                ->assertSee('Monto ($)')
+                ->assertDontSee('Pago de la compra');
+        }
+
+        // En una compra pasa a "Monto total", obligatorio y con método de pago.
+        $this->purchaseForm()
+            ->assertSeeHtml('id="order-total"')
+            ->assertSee('Monto total ($)')
+            ->assertSee('Método de pago')
+            ->assertDontSee('Valor de referencia de la orden');
+    }
+
+    public function test_donations_and_exits_keep_an_optional_amount_without_touching_cash(): void
+    {
+        // Donación con valor: se guarda el monto, sin pago ni egreso.
+        Volt::actingAs($this->manager)->test('supply-orders.index')
             ->call('openForm', 'in')
-            ->set('reason', 'compra')
-            ->set('total_amount', '50')
             ->set('reason', 'donacion')
-            ->assertDontSee('Pago de la compra')
             ->set('counterpart', 'Cruz Roja')
+            ->set('total_amount', '50')
             ->set('lines.0.supply_id', $this->supply->id)
             ->set('lines.0.quantity', 5)
             ->call('save')
             ->assertHasNoErrors();
 
         $donation = SupplyOrder::sole();
-        $this->assertNull($donation->total_amount);
+        $this->assertSame('50.00', $donation->total_amount);
         $this->assertNull($donation->payment_method);
+        $this->assertNull($donation->cash_movement_id);
 
-        // Salida: tampoco.
-        Volt::actingAs($this->pharmacist)->test('supply-orders.index')
-            ->call('openForm', 'out')
-            ->set('reason', 'ajuste')
-            ->assertDontSee('Pago de la compra')
-            ->set('lines.0.supply_id', $this->supply->id)
-            ->set('lines.0.quantity', 2)
-            ->call('save')
-            ->assertHasNoErrors();
+        // Salida con valor (pérdida por vencimiento) y salida sin monto: las dos se guardan.
+        foreach (['30.75' => '30.75', '' => null] as $amount => $expected) {
+            Volt::actingAs($this->manager)->test('supply-orders.index')
+                ->call('openForm', 'out')
+                ->set('reason', 'ajuste')
+                ->set('total_amount', $amount)
+                ->set('lines.0.supply_id', $this->supply->id)
+                ->set('lines.0.quantity', 1)
+                ->call('save')
+                ->assertHasNoErrors();
+            $this->assertSame($expected, SupplyOrder::where('type', 'out')->latest('id')->first()->total_amount);
+        }
 
         $this->assertSame(0, CashMovement::count());
+
+        Volt::actingAs($this->manager)->test('supply-orders.index')
+            ->assertSee('$50.00')
+            ->assertSee('$30.75')
+            ->assertDontSee('$50.00 ·', false);
+    }
+
+    public function test_optional_amount_still_rejects_invalid_values(): void
+    {
+        foreach (['abc' => 'numeric', '0' => 'min', '-3' => 'min'] as $amount => $rule) {
+            Volt::actingAs($this->manager)->test('supply-orders.index')
+                ->call('openForm', 'out')
+                ->set('reason', 'vencido')
+                ->set('total_amount', $amount)
+                ->set('lines.0.supply_id', $this->supply->id)
+                ->set('lines.0.quantity', 1)
+                ->call('save')
+                ->assertHasErrors(['total_amount' => $rule]);
+        }
+        $this->assertSame(0, SupplyOrder::count());
+    }
+
+    public function test_printed_order_shows_the_optional_amount_without_payment(): void
+    {
+        $order = (new RegisterSupplyOrder)(
+            ['type' => 'in', 'reason' => 'donacion', 'counterpart' => 'Cruz Roja', 'date' => '2026-12-15', 'total_amount' => '40'],
+            [['supply_id' => $this->supply->id, 'quantity' => 2]],
+            $this->manager,
+        );
+
+        $this->actingAs($this->manager)->get(route('supply-orders.print', $order))
+            ->assertOk()
+            ->assertSee('Monto:')
+            ->assertSee('$40.00')
+            ->assertDontSee('Pago:');
     }
 
     public function test_leaving_purchase_clears_payment_errors(): void
@@ -157,7 +213,7 @@ class SupplyPurchasePaymentTest extends TestCase
             $base + ['total_amount' => 10, 'payment_method' => 'Transferencia', 'payment_reference' => '  '],
         ] as $data) {
             try {
-                $register($data, $line, $this->pharmacist);
+                $register($data, $line, $this->manager);
                 $this->fail('Debió rechazar la compra sin pago válido.');
             } catch (DomainException) {
             }
@@ -174,16 +230,16 @@ class SupplyPurchasePaymentTest extends TestCase
             ['type' => 'in', 'reason' => 'compra', 'counterpart' => 'Droguería Central', 'reference' => 'F-7', 'date' => '2026-12-15',
              'total_amount' => '75.25', 'payment_method' => 'Transferencia', 'payment_reference' => 'TR-555'],
             [['supply_id' => $this->supply->id, 'quantity' => 4]],
-            $this->pharmacist,
+            $this->manager,
         );
 
-        Volt::actingAs($this->pharmacist)->test('supply-orders.index')
+        Volt::actingAs($this->manager)->test('supply-orders.index')
             ->assertSee('$75.25 · Transferencia (Ref: TR-555)')
             ->assertSee('Factura F-7')
             ->set('search', 'TR-555')
             ->assertSee($order->folio());
 
-        $this->actingAs($this->pharmacist)->get(route('supply-orders.print', $order))
+        $this->actingAs($this->manager)->get(route('supply-orders.print', $order))
             ->assertOk()
             ->assertSee('N° de factura')
             ->assertSee('$75.25')
@@ -191,6 +247,7 @@ class SupplyPurchasePaymentTest extends TestCase
 
         $admin = User::factory()->create(['role' => 'admin']);
         Volt::actingAs($admin)->test('cash.index')
+            ->set('filterDate', '2026-12-15') // Caja abre en la fecha real de hoy
             ->set('filterCategory', 'supply_purchase')
             ->assertSee('Compra de insumos ' . $order->folio())
             ->assertSee('Transferencia (Ref: TR-555)')

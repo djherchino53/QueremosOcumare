@@ -65,7 +65,9 @@
             <div><span class="label">{{ $order->isPurchase() ? 'N° de factura' : 'Factura / Acta / Guía' }}:</span> {{ $order->reference }}</div>
         @endif
         @if($order->total_amount !== null)
-            <div><span class="label">Monto total:</span> ${{ number_format($order->total_amount, 2) }}</div>
+            <div><span class="label">{{ $order->isPurchase() ? 'Monto total' : 'Monto' }}:</span> ${{ number_format($order->total_amount, 2) }}</div>
+        @endif
+        @if($order->paymentLabel())
             <div><span class="label">Pago:</span> {{ $order->paymentLabel() }}</div>
         @endif
         <div><span class="label">Registrado por:</span> {{ $order->user->name }}</div>

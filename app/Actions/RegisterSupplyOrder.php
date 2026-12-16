@@ -42,6 +42,8 @@ class RegisterSupplyOrder
                 'counterpart' => $data['counterpart'] ?? null,
                 'reference' => $data['reference'] ?? null,
                 'notes' => $data['notes'] ?? null,
+                // Valor de referencia de la orden; en una compra lo fija registerPayment().
+                'total_amount' => filled($data['total_amount'] ?? null) ? round((float) $data['total_amount'], 2) : null,
                 'date' => $data['date'],
                 'user_id' => $by->id,
             ]);

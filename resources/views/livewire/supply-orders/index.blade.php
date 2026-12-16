@@ -15,7 +15,8 @@ new class extends Component {
     public string $type = SupplyOrder::TYPE_IN;
     public string $reason = '';
     public $counterpart, $reference, $notes, $date;
-    // Pago de la compra (solo motivo "Compra"): se registra también como egreso en Caja.
+    // Monto de la orden: en una compra es obligatorio, lleva pago y se registra como egreso en Caja;
+    // en las demás (donación, ajuste, vencimiento...) es un valor de referencia opcional.
     public $total_amount;
     public string $payment_method = 'Efectivo';
     public $payment_reference;
@@ -99,12 +100,10 @@ new class extends Component {
         return $this->type === SupplyOrder::TYPE_IN && $this->reason === 'compra';
     }
 
-    /** Al dejar de ser compra, o al pagar en efectivo, sus datos de pago ya no se piden. */
+    /** Al cambiar de motivo cambian las reglas del monto y del pago: se quitan sus avisos viejos. */
     public function updatedReason(): void
     {
-        if (!$this->isPurchase()) {
-            $this->resetErrorBag(['total_amount', 'payment_method', 'payment_reference']);
-        }
+        $this->resetErrorBag(['total_amount', 'payment_method', 'payment_reference']);
     }
 
     public function updatedPaymentMethod(): void
@@ -141,8 +140,8 @@ new class extends Component {
             'lines.*.lot_number' => 'nullable|string|max:100',
             'lines.*.expiration_date' => $isEntry ? 'nullable|date' : 'nullable',
             'lines.*.supply_batch_id' => 'nullable|exists:supply_batches,id',
+            'total_amount' => ($this->isPurchase() ? 'required' : 'nullable') . '|numeric|min:0.01|max:99999999.99',
         ] + ($this->isPurchase() ? [
-            'total_amount' => 'required|numeric|min:0.01|max:99999999.99',
             'payment_method' => 'required|in:' . implode(',', SupplyOrder::PAYMENT_METHODS),
             'payment_reference' => (in_array($this->payment_method, SupplyOrder::METHODS_WITH_REFERENCE, true) ? 'required' : 'nullable') . '|string|max:100',
         ] : []);
@@ -152,9 +151,9 @@ new class extends Component {
     {
         return [
             'total_amount.required' => 'Indique el monto total de la compra.',
-            'total_amount.numeric' => 'El monto total debe ser un número (ej. 150.50).',
-            'total_amount.min' => 'El monto total debe ser mayor que cero.',
-            'total_amount.max' => 'El monto total es demasiado grande.',
+            'total_amount.numeric' => 'El monto debe ser un número (ej. 150.50).',
+            'total_amount.min' => 'El monto debe ser mayor que cero.',
+            'total_amount.max' => 'El monto es demasiado grande.',
             'payment_method.required' => 'Indique el método de pago.',
             'payment_method.in' => 'Elija Efectivo, Pago Móvil o Transferencia.',
             'payment_reference.required' => "Indique el número de referencia del {$this->payment_method}.",
@@ -203,7 +202,7 @@ new class extends Component {
                 'reference' => $this->reference,
                 'notes' => $this->notes,
                 'date' => $this->date,
-                'total_amount' => $this->isPurchase() ? $this->total_amount : null,
+                'total_amount' => $this->total_amount,
                 'payment_method' => $this->isPurchase() ? $this->payment_method : null,
                 'payment_reference' => $this->isPurchase() ? $this->payment_reference : null,
             ], $this->lines, Auth::user());
@@ -271,7 +270,7 @@ new class extends Component {
                             {{ $order->counterpart ?: '—' }}
                             @if($order->reference)<div class="text-xs text-gray-500">{{ $order->isPurchase() ? 'Factura' : 'Ref.' }} {{ $order->reference }}</div>@endif
                             @if($order->total_amount !== null)
-                                <div class="text-xs font-semibold text-gray-700">${{ number_format($order->total_amount, 2) }} · {{ $order->paymentLabel() }}</div>
+                                <div class="text-xs font-semibold text-gray-700">{{ '$' . number_format($order->total_amount, 2) . ($order->paymentLabel() ? ' · ' . $order->paymentLabel() : '') }}</div>
                             @endif
                         </td>
                         <td class="px-4 py-3 text-center font-semibold">{{ (int) $order->items_sum_quantity }}</td>
@@ -357,6 +356,16 @@ new class extends Component {
                                     @error('counterpart') <span class="text-red-500 text-xs">{{ $message }}</span> @enderror
                                 </div>
                             @endif
+                            @unless($isEntry && $reason === 'compra')
+                                <div>
+                                    <label for="order-total" class="block text-sm font-medium text-gray-700">Monto ($) <span class="font-normal text-gray-500">(opcional)</span></label>
+                                    <input id="order-total" type="number" step="0.01" min="0.01" inputmode="decimal" wire:model="total_amount" placeholder="0.00"
+                                        aria-describedby="order-total-help"
+                                        class="mt-1 block w-full rounded-md border-gray-300 shadow-sm text-sm focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50">
+                                    <p id="order-total-help" class="text-xs text-gray-500 mt-1">Valor de referencia de la orden; no se registra en Caja.</p>
+                                    @error('total_amount') <span class="text-red-500 text-xs">{{ $message }}</span> @enderror
+                                </div>
+                            @endunless
                         </div>
 
                         {{-- Pago de la compra: se registra también como egreso en Caja --}}
