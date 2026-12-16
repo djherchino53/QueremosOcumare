@@ -34,6 +34,12 @@ new class extends Component {
     // Filtro por tipo de la lista de insumos de las líneas ('' = todos, 'none' = sin clasificar).
     public string $lineTypeFilter = '';
 
+    /** Inventario es solo de administración (también al llamar acciones sin pasar por la ruta). */
+    public function boot()
+    {
+        abort_unless(in_array(Auth::user()?->role, ['super_admin', 'admin'], true), 403);
+    }
+
     public function mount()
     {
         $new = request()->query('nueva');
@@ -78,7 +84,7 @@ new class extends Component {
 
     private function authorizeManage(): void
     {
-        abort_unless(in_array(Auth::user()->role, ['super_admin', 'admin', 'pharmacist']), 403);
+        abort_unless(in_array(Auth::user()->role, ['super_admin', 'admin']), 403);
     }
 
     public function openForm(string $type)

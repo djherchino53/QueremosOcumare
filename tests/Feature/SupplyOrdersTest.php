@@ -21,6 +21,7 @@ class SupplyOrdersTest extends TestCase
     use RefreshDatabase;
 
     private User $pharmacist;
+    private User $admin; // Inventario (órdenes) es solo de administración
     private Supply $supply;
 
     protected function setUp(): void
@@ -29,6 +30,7 @@ class SupplyOrdersTest extends TestCase
         Carbon::setTestNow(Carbon::parse('2026-11-26 15:00', 'America/Caracas')->utc());
 
         $this->pharmacist = User::factory()->create(['role' => 'pharmacist']);
+        $this->admin = User::factory()->create(['role' => 'admin']);
         $this->supply = Supply::create(['name' => 'Amoxicilina 500mg']);
     }
 
@@ -43,7 +45,7 @@ class SupplyOrdersTest extends TestCase
         return (new RegisterSupplyOrder)(
             ['type' => 'in', 'reason' => $reason, 'counterpart' => $counterpart, 'reference' => 'ACTA-1', 'date' => '2026-11-26'],
             $lines,
-            $this->pharmacist,
+            $this->admin,
         );
     }
 
@@ -52,7 +54,7 @@ class SupplyOrdersTest extends TestCase
         return (new RegisterSupplyOrder)(
             ['type' => 'out', 'reason' => $reason, 'counterpart' => $reason === 'traslado' ? 'Hospital X' : null, 'date' => '2026-11-26'],
             $lines,
-            $this->pharmacist,
+            $this->admin,
         );
     }
 
@@ -178,7 +180,7 @@ class SupplyOrdersTest extends TestCase
 
     public function test_form_registers_entry_and_validates(): void
     {
-        Volt::actingAs($this->pharmacist)->test('supply-orders.index')
+        Volt::actingAs($this->admin)->test('supply-orders.index')
             ->call('openForm', 'in')
             ->set('reason', 'compra')
             ->set('lines.0.supply_id', $this->supply->id)
@@ -196,13 +198,13 @@ class SupplyOrdersTest extends TestCase
         $this->assertSame(12, $this->supply->fresh()->quantity);
         $order = SupplyOrder::firstOrFail();
 
-        $this->actingAs($this->pharmacist)->get(route('supply-orders.print', $order))
+        $this->actingAs($this->admin)->get(route('supply-orders.print', $order))
             ->assertOk()->assertSee($order->folio())->assertSee('Droguería Central')->assertSee('X1');
     }
 
     public function test_form_shows_stock_error_on_exit(): void
     {
-        Volt::actingAs($this->pharmacist)->test('supply-orders.index')
+        Volt::actingAs($this->admin)->test('supply-orders.index')
             ->call('openForm', 'out')
             ->set('reason', 'vencido')
             ->set('lines.0.supply_id', $this->supply->id)
@@ -213,13 +215,45 @@ class SupplyOrdersTest extends TestCase
         $this->assertSame(0, SupplyOrder::count());
     }
 
-    public function test_only_pharmacy_and_admins_manage_orders(): void
+    public function test_only_admins_manage_orders(): void
     {
-        foreach (['doctor', 'nurse', 'receptionist'] as $role) {
-            $this->actingAs(User::factory()->create(['role' => $role]))
-                ->get(route('supply-orders.index'))->assertForbidden();
+        $order = $this->entry([['supply_id' => $this->supply->id, 'quantity' => 1]]);
+
+        foreach (['pharmacist', 'doctor', 'nurse', 'receptionist'] as $role) {
+            $user = User::factory()->create(['role' => $role]);
+            $this->actingAs($user)->get(route('supply-orders.index'))->assertForbidden();
+            $this->actingAs($user)->get(route('supply-orders.print', $order))->assertForbidden();
+            // Tampoco sin pasar por la ruta: el componente y la acción también lo impiden.
+            Volt::actingAs($user)->test('supply-orders.index')->assertForbidden();
+            try {
+                (new RegisterSupplyOrder)(['type' => 'in', 'reason' => 'ajuste', 'date' => '2026-11-26'], [['supply_id' => $this->supply->id, 'quantity' => 1]], $user);
+                $this->fail("$role no debería registrar órdenes.");
+            } catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {
+                $this->assertSame(403, $e->getStatusCode());
+            }
         }
-        $this->actingAs($this->pharmacist)->get(route('supply-orders.index'))->assertOk();
+        foreach (['super_admin', 'admin'] as $role) {
+            $user = User::factory()->create(['role' => $role]);
+            $this->actingAs($user)->get(route('supply-orders.index'))->assertOk();
+            $this->actingAs($user)->get(route('supply-orders.print', $order))->assertOk();
+        }
+        $this->assertSame(1, SupplyOrder::count());
+    }
+
+    public function test_pharmacy_sees_supplies_without_order_buttons_or_links(): void
+    {
+        $order = $this->entry([['supply_id' => $this->supply->id, 'quantity' => 3]]);
+
+        Volt::actingAs($this->pharmacist)->test('supplies.index')
+            ->assertSee('Nuevo insumo')
+            ->assertDontSee('+ Orden de entrada')
+            ->assertDontSee('− Orden de salida')
+            ->assertSee($order->folio())
+            ->assertDontSeeHtml(route('supply-orders.print', $order));
+
+        Volt::actingAs($this->admin)->test('supplies.index')
+            ->assertSee('+ Orden de entrada')
+            ->assertSeeHtml(route('supply-orders.print', $order));
     }
 
     public function test_supply_catalog_no_longer_edits_quantity(): void

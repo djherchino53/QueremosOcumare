@@ -53,8 +53,8 @@ Route::middleware(['auth'])->group(function () {
         Volt::route('/supplies', 'supplies.index')->name('supplies.index');
     });
 
-    // Órdenes de entrada y salida de inventario
-    Route::middleware(['role:super_admin,admin,pharmacist'])->group(function () {
+    // Inventario: órdenes de entrada y salida, solo administración
+    Route::middleware(['role:super_admin,admin'])->group(function () {
         Volt::route('/supply-orders', 'supply-orders.index')->name('supply-orders.index');
         Route::get('/supply-orders/{order}/print', [SupplyOrderController::class, 'print'])->name('supply-orders.print');
     });

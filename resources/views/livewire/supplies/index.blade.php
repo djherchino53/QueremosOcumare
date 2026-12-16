@@ -36,6 +36,8 @@ new class extends Component {
                 ? Supply::with('stockedBatches')->find($this->batchesSupplyId)
                 : null,
             'canManage' => in_array(Auth::user()->role, ['super_admin', 'admin', 'pharmacist']),
+            // Las órdenes de entrada y salida (Inventario) son solo de administración.
+            'canManageOrders' => in_array(Auth::user()->role, ['super_admin', 'admin']),
         ];
     }
 
@@ -181,7 +183,7 @@ new class extends Component {
                 @endforeach
                 <option value="none">Sin clasificar</option>
             </select>
-            @if($canManage)
+            @if($canManageOrders)
                 <a href="{{ route('supply-orders.index', ['nueva' => 'in']) }}" wire:navigate
                     class="bg-blue-600 text-white px-4 py-2 rounded-md hover:bg-blue-700 transition font-semibold">
                     + Orden de entrada
@@ -190,6 +192,8 @@ new class extends Component {
                     class="bg-orange-600 text-white px-4 py-2 rounded-md hover:bg-orange-700 transition font-semibold">
                     − Orden de salida
                 </a>
+            @endif
+            @if($canManage)
                 <button wire:click="openModal"
                     class="bg-white border border-gray-300 text-gray-700 px-4 py-2 rounded-md hover:bg-gray-50 transition">
                     Nuevo insumo
@@ -313,7 +317,11 @@ new class extends Component {
                             @else
                                 <div class="text-gray-600 font-medium">{{ $movement->reason }}</div>
                                 @if($movement->order)
-                                    <a href="{{ route('supply-orders.print', $movement->order) }}" target="_blank" class="text-xs text-indigo-600 hover:underline">{{ $movement->order->folio() }}</a>
+                                    @if($canManageOrders)
+                                        <a href="{{ route('supply-orders.print', $movement->order) }}" target="_blank" class="text-xs text-indigo-600 hover:underline">{{ $movement->order->folio() }}</a>
+                                    @else
+                                        <span class="text-xs text-gray-500">{{ $movement->order->folio() }}</span>
+                                    @endif
                                 @endif
                             @endif
                             @if($movement->batch)

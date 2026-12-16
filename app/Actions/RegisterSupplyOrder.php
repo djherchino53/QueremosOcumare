@@ -28,7 +28,7 @@ class RegisterSupplyOrder
      */
     public function __invoke(array $data, array $lines, User $by): SupplyOrder
     {
-        abort_unless(in_array($by->role, ['super_admin', 'admin', 'pharmacist']), 403);
+        abort_unless(in_array($by->role, ['super_admin', 'admin']), 403); // Inventario: solo administración
 
         return DB::transaction(function () use ($data, $lines, $by) {
             // Consecutivo por tipo; el índice único (type, number) evita duplicados si dos órdenes se guardan a la vez.

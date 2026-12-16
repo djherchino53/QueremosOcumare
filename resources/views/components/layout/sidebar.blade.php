@@ -78,15 +78,22 @@ new class extends Component { };
                     <span class="ml-2">Control de Insumos</span>
                 </a>
                 @if(in_array(auth()->user()->role, ['super_admin', 'admin', 'pharmacist']))
-                    <a href="{{ route('supply-orders.index') }}" wire:navigate
-                        class="flex items-center px-4 py-2 text-sm font-medium rounded-md hover:bg-indigo-50 hover:text-indigo-600 {{ request()->routeIs('supply-orders.*') ? 'bg-indigo-50 text-indigo-600' : '' }}">
-                        <span class="ml-2">Órdenes de Entrada y Salida</span>
-                    </a>
                     <a href="{{ route('prescriptions.index') }}" wire:navigate
                         class="flex items-center px-4 py-2 text-sm font-medium rounded-md hover:bg-indigo-50 hover:text-indigo-600 {{ request()->routeIs('prescriptions.*') ? 'bg-indigo-50 text-indigo-600' : '' }}">
                         <span class="ml-2">Entrega de Medicamentos a Pacientes</span>
                     </a>
                 @endif
+            @endif
+
+            {{-- INVENTARIO: las órdenes mueven medicamentos, insumos médicos, limpieza, papelería... Solo administración. --}}
+            @if(in_array(auth()->user()->role, ['super_admin', 'admin']))
+            <div class="pt-4 pb-2">
+                <p class="px-4 text-xs font-semibold text-gray-400 uppercase tracking-wider">Inventario</p>
+            </div>
+                <a href="{{ route('supply-orders.index') }}" wire:navigate
+                    class="flex items-center px-4 py-2 text-sm font-medium rounded-md hover:bg-indigo-50 hover:text-indigo-600 {{ request()->routeIs('supply-orders.*') ? 'bg-indigo-50 text-indigo-600' : '' }}">
+                    <span class="ml-2">Órdenes de Entrada y Salida</span>
+                </a>
             @endif
 
             {{-- CAJA --}}
