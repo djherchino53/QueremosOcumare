@@ -58,7 +58,8 @@ new class extends Component {
             'movements' => $movements,
             'totalIn' => $movements->where('type', 'in')->sum('amount'),
             'totalOut' => $movements->where('type', 'out')->sum('amount'),
-            'unpaidAppointments' => Appointment::where('payment_status', 'unpaid')->with('patient')->get(),
+            // Casos sociales por aprobar o exonerados no se cobran.
+            'unpaidAppointments' => Appointment::chargeable()->with('patient')->get(),
             'doctors' => User::where('role', 'doctor')->get(),
         ];
     }
@@ -66,6 +67,7 @@ new class extends Component {
     public function openModal($type = 'in')
     {
         $this->reset(['amount', 'description', 'appointment_id', 'doctor_id', 'payReference']);
+        $this->resetErrorBag();
         $this->type = $type;
         $this->payment_method = 'Efectivo';
         $this->date = date('Y-m-d');
@@ -92,6 +94,18 @@ new class extends Component {
         }
 
         $this->validate($rules);
+
+        if ($this->appointment_id && $this->type === 'in') {
+            $linked = Appointment::find($this->appointment_id);
+            if ($linked && !$linked->isChargeable()) {
+                $this->addError('appointment_id', $linked->isExonerated()
+                    ? 'Esa cita es un caso social exonerado; no se cobra.'
+                    : ($linked->socialCasePending()
+                        ? 'Esa cita es un caso social por aprobar; el médico debe decidir antes de cobrarla.'
+                        : 'Esa cita ya fue cobrada.'));
+                return;
+            }
+        }
 
         $methodLabel = ($this->type === 'in')
             ? ($this->payment_method . ($this->payReference ? " (Ref: {$this->payReference})" : ""))
@@ -339,6 +353,7 @@ new class extends Component {
                                             (${{ $app->price }})</option>
                                     @endforeach
                                 </select>
+                                @error('appointment_id') <span class="text-red-600 text-xs">{{ $message }}</span> @enderror
                             </div>
                         @elseif($category === 'doctor_payment')
                             <div>

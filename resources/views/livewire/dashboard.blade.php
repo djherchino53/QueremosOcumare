@@ -22,6 +22,10 @@ new class extends Component {
     public $selectedStudyIds = [];
     public $includeConsultation = true;
 
+    // Caso social: exonera el pago si el médico asignado lo acepta
+    public $socialCase = false;
+    public $socialCaseReason = '';
+
     public function with()
     {
         $user = Auth::user();
@@ -55,6 +59,20 @@ new class extends Component {
         return [
             'stats' => $stats,
             'todayAppointments' => $appointmentsQuery->get(),
+            // Casos sociales que este médico todavía tiene que aceptar o rechazar (de cualquier fecha).
+            'socialApprovedThisMonth' => $isDoctor
+                ? Appointment::approvedSocialCasesInMonth($user->id, now(config('app.local_timezone')))
+                : 0,
+            'pendingSocialCases' => $isDoctor
+                ? Appointment::with('patient')
+                    ->where('doctor_id', $user->id)
+                    ->where('social_case', true)
+                    ->where('social_case_status', Appointment::SOCIAL_PENDING)
+                    ->where('payment_status', '!=', 'paid')
+                    ->where('status', '!=', 'cancelled')
+                    ->orderBy('date')->orderBy('time')
+                    ->get()
+                : collect(),
             'isDoctor' => $isDoctor,
             'doctors' => User::where('role', 'doctor')
                 ->active()
@@ -87,6 +105,25 @@ new class extends Component {
             'patient_id' => $appointment->patient_id,
             'appointment_id' => $appointment->id,
         ]);
+    }
+
+    /** El médico asignado acepta (exonera) o rechaza el caso social de una cita. */
+    public function decideSocialCase(int $appointmentId, bool $approve)
+    {
+        $appointment = Appointment::findOrFail($appointmentId);
+        abort_unless($appointment->canDecideSocialCase(Auth::user()), 403);
+
+        $this->resetErrorBag('socialDecision');
+        if ($approve && $appointment->socialQuotaFull()) {
+            $this->addError('socialDecision', 'Ya tiene '.Appointment::SOCIAL_MONTHLY_LIMIT.' casos sociales aceptados en '
+                .Appointment::monthLabel($appointment->date).' (máximo '.Appointment::SOCIAL_MONTHLY_LIMIT.' por mes). Puede rechazarlo.');
+            return;
+        }
+
+        $appointment->decideSocialCase(Auth::user(), $approve);
+        session()->flash('social_message', $approve
+            ? "Caso social de {$appointment->patient?->name} aceptado: la cita queda exonerada de pago."
+            : "Caso social de {$appointment->patient?->name} rechazado: la cita se cobrará normalmente.");
     }
 
     public function updatedDoctorId($value)
@@ -135,7 +172,8 @@ new class extends Component {
     public function openModal()
     {
         $this->resetPatientPicker();
-        $this->reset(['patient_id', 'doctor_id', 'date', 'time', 'status', 'specialty', 'notes', 'isModalOpen', 'selectedStudyIds', 'availableStudies']);
+        $this->resetErrorBag();
+        $this->reset(['patient_id', 'doctor_id', 'date', 'time', 'status', 'specialty', 'notes', 'isModalOpen', 'selectedStudyIds', 'availableStudies', 'socialCase', 'socialCaseReason']);
         $this->includeConsultation = true;
         $this->price = 15;
         $this->date = now()->format('Y-m-d');
@@ -156,10 +194,19 @@ new class extends Component {
             'time' => 'required',
             'status' => 'required',
             'price' => 'required|numeric|min:0',
+            'socialCase' => 'boolean',
+            'socialCaseReason' => ['nullable', 'string', 'max:500', Rule::requiredIf(fn () => (bool) $this->socialCase)],
         ], [
             'patient_id.required' => 'Busque, escanee o registre al paciente.',
             'patient_id.exists' => 'El paciente seleccionado ya no existe; búsquelo de nuevo.',
+            'socialCaseReason.required' => 'Indique el motivo del caso social.',
+            'socialCaseReason.max' => 'El motivo del caso social no puede pasar de 500 caracteres.',
         ]);
+
+        if ($limitError = Appointment::socialCaseLimitError(null, (bool) $this->socialCase, $this->doctor_id, $this->date)) {
+            $this->addError('socialCase', $limitError);
+            return;
+        }
 
         $appointment = Appointment::create([
             'patient_id' => $this->patient_id,
@@ -169,8 +216,7 @@ new class extends Component {
             'status' => $this->status,
             'specialty' => $this->specialty,
             'notes' => $this->notes,
-            'price' => $this->price,
-        ]);
+        ] + Appointment::socialCaseAttributes(null, (bool) $this->socialCase, $this->socialCaseReason, Auth::user(), $this->doctor_id, $this->date, $this->price));
 
         $this->closeModal();
         session()->flash('message', 'Cita programada exitosamente desde el tablero.');
@@ -255,6 +301,56 @@ new class extends Component {
         @endif
     </div>
 
+    @if (session()->has('social_message'))
+        <div class="mb-6 p-4 bg-purple-50 border-l-4 border-purple-500 text-purple-800" role="status">
+            {{ session('social_message') }}
+        </div>
+    @endif
+
+    @if($pendingSocialCases->isNotEmpty())
+        <!-- Casos sociales por aprobar (solo el médico asignado) -->
+        <div class="bg-white rounded-lg shadow overflow-hidden border-2 border-amber-300 mb-8">
+            <div class="px-6 py-4 border-b border-amber-200 bg-amber-50">
+                <h3 class="text-lg font-bold text-amber-900">Casos sociales por aprobar ({{ $pendingSocialCases->count() }})</h3>
+                <p class="text-sm text-amber-800">Si acepta, la cita queda exonerada de pago. Si rechaza, se cobra normalmente.</p>
+                <p class="text-sm font-semibold text-amber-900 mt-1">
+                    Aceptados en {{ \App\Models\Appointment::monthLabel(now(config('app.local_timezone'))) }}:
+                    {{ $socialApprovedThisMonth }} de {{ \App\Models\Appointment::SOCIAL_MONTHLY_LIMIT }}
+                </p>
+                @error('socialDecision')
+                    <p class="mt-2 text-sm text-red-700 font-medium" role="alert">{{ $message }}</p>
+                @enderror
+            </div>
+            <ul class="divide-y divide-gray-200">
+                @foreach($pendingSocialCases as $case)
+                    <li class="px-6 py-4 flex flex-wrap items-center justify-between gap-3">
+                        <div class="min-w-0">
+                            <p class="font-semibold text-gray-900">{{ $case->patient?->name }}</p>
+                            <p class="text-xs text-gray-500">{{ $case->date->format('d/m/Y') }} · {{ \Carbon\Carbon::parse($case->time)->format('H:i') }}{{ $case->specialty ? ' · '.$case->specialty : '' }}</p>
+                            <p class="text-sm text-gray-700 mt-1"><span class="font-medium">Motivo:</span> {{ $case->social_case_reason }}</p>
+                        </div>
+                        @php $quotaFull = $case->socialQuotaFull(); @endphp
+                        <div class="flex flex-wrap items-center gap-2 shrink-0">
+                            @if($quotaFull)
+                                <span class="text-xs text-red-700 font-medium">Cupo de {{ \App\Models\Appointment::monthLabel($case->date) }} completo</span>
+                            @endif
+                            <button wire:click="decideSocialCase({{ $case->id }}, true)" @disabled($quotaFull)
+                                aria-label="Aceptar caso social de {{ $case->patient?->name }}"
+                                class="px-3 py-1.5 rounded-md text-sm font-semibold text-white bg-purple-600 hover:bg-purple-700 disabled:opacity-50 disabled:cursor-not-allowed focus:outline-none focus-visible:ring-2 focus-visible:ring-purple-400">
+                                Aceptar
+                            </button>
+                            <button wire:click="decideSocialCase({{ $case->id }}, false)"
+                                aria-label="Rechazar caso social de {{ $case->patient?->name }}"
+                                class="px-3 py-1.5 rounded-md text-sm font-semibold text-gray-700 bg-white border border-gray-300 hover:bg-gray-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-gray-400">
+                                Rechazar
+                            </button>
+                        </div>
+                    </li>
+                @endforeach
+            </ul>
+        </div>
+    @endif
+
     <!-- Today's Schedule -->
     <div class="bg-white rounded-lg shadow overflow-hidden border border-gray-200 mb-8">
         <div class="px-6 py-4 border-b border-gray-200 flex justify-between items-center bg-gray-50/50">
@@ -313,6 +409,11 @@ new class extends Component {
                                     </td>
                                     <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900 font-medium">
                                         {{ $appointment->patient->name }}
+                                        @if($appointment->social_case)
+                                            <span class="ml-1 px-2 inline-flex text-[10px] leading-4 font-bold rounded-full {{ $appointment->isExonerated() ? 'bg-purple-100 text-purple-800' : ($appointment->socialCasePending() ? 'bg-amber-100 text-amber-800' : 'bg-gray-100 text-gray-600') }}">
+                                                {{ $appointment->socialCaseLabel() }}
+                                            </span>
+                                        @endif
                                     </td>
                                     @unless($isDoctor)
                                     <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{{ $appointment->doctor?->name ?? 'Sin asignar' }}</td>
@@ -620,6 +721,7 @@ new class extends Component {
                                 class="w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500"
                                 placeholder="Motivo de la consulta..."></textarea>
                         </div>
+                        @include('livewire.partials.social-case-fields')
                     </div>
                     <div class="bg-gray-50 px-4 py-3 sm:px-6 sm:flex sm:flex-row-reverse">
                         <button wire:click="save" type="button" @disabled(!$patient_id)
