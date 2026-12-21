@@ -3,15 +3,18 @@
 @endphp
 <div class="doc" data-doc="{{ $document }}">
     <header>
-        <div>
-            <div class="org">{{ config('app.name') }}</div>
-            <div class="doctor">Dr(a). {{ $doctor->name }}</div>
-            <div class="muted">
-                {{ $specialties }}
-                @if($specialties && ($professionalId || $doctor->dni)) · @endif
-                @if($professionalId)Reg. {{ $professionalId }}@endif
-                @if($professionalId && $doctor->dni) · @endif
-                @if($doctor->dni)C.I. {{ $doctor->dni }}@endif
+        <div class="brand">
+            <img class="logo" src="{{ asset('images/logo.png') }}" alt="Logo de la Fundación Queremos a Ocumare">
+            <div>
+                <div class="org">{{ config('app.name') }}</div>
+                <div class="doctor">Dr(a). {{ $doctor->name }}</div>
+                <div class="muted">
+                    {{ $specialties }}
+                    @if($specialties && ($professionalId || $doctor->dni)) · @endif
+                    @if($professionalId)Reg. {{ $professionalId }}@endif
+                    @if($professionalId && $doctor->dni) · @endif
+                    @if($doctor->dni)C.I. {{ $doctor->dni }}@endif
+                </div>
             </div>
         </div>
         <div class="doc-title">

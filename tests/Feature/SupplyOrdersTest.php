@@ -199,6 +199,7 @@ class SupplyOrdersTest extends TestCase
         $order = SupplyOrder::firstOrFail();
 
         $this->actingAs($this->admin)->get(route('supply-orders.print', $order))
+            ->assertSee('images/logo.png', false)
             ->assertOk()->assertSee($order->folio())->assertSee('Droguería Central')->assertSee('X1');
     }
 

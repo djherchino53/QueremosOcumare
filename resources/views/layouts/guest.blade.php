@@ -7,6 +7,7 @@
     <meta name="csrf-token" content="{{ csrf_token() }}">
 
     <title>{{ config('app.name', 'Laravel') }}</title>
+    @include('partials.favicon')
 
     <!-- Fonts -->
     <link rel="preconnect" href="https://fonts.bunny.net">
@@ -20,10 +21,7 @@
     <div class="min-h-screen flex flex-col sm:justify-center items-center pt-6 sm:pt-0 bg-gray-100">
         <div>
             <a href="/" wire:navigate class="flex flex-col items-center">
-                <h1 class="text-4xl font-black text-indigo-600 tracking-tighter uppercase italic select-none">
-                    Queremos<span class="text-gray-800">Ocumare</span>
-                </h1>
-                <div class="h-1 w-20 bg-indigo-600 rounded-full mt-1"></div>
+                <img src="{{ asset('images/logo.png') }}" alt="Fundación Queremos a Ocumare: una mano amiga" class="w-56 sm:w-64 h-auto">
             </a>
         </div>
 

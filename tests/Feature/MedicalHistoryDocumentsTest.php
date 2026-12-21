@@ -116,6 +116,7 @@ class MedicalHistoryDocumentsTest extends TestCase
 
         // Los 4 documentos en sus cuadrantes, en orden fijo.
         $this->actingAs($this->doctor)->get(route('medical-histories.print', [$history, 'todos']))
+            ->assertSee('images/logo.png', false)
             ->assertOk()
             ->assertSeeInOrder(['data-doc="informe"', 'data-doc="recipe-farmacia"', 'data-doc="recipe-externo"', 'data-doc="reposo"'], false)
             ->assertSee('Faringitis aguda')

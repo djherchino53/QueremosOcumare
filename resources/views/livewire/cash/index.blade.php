@@ -156,6 +156,7 @@ new class extends Component {
 
     <!-- Print Header (only visible when printing) -->
     <div class="hidden print:block mb-6 border-b pb-4">
+        <img src="{{ asset('images/logo.png') }}" alt="Logo de la Fundación Queremos a Ocumare" class="h-20 w-auto mb-2">
         <h1 class="text-xl md:text-3xl font-bold text-gray-800">Reporte de Caja - Queremos Ocumare</h1>
         <p class="text-gray-600">
             @if($filterDate)

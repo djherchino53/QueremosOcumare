@@ -9,6 +9,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>{{ $payment->typeLabel() }} {{ $payment->folio() }}</title>
+    @include('partials.favicon')
     <style>
         @page { size: letter; margin: 14mm; }
         * { box-sizing: border-box; }
@@ -19,6 +20,8 @@
         .toolbar button.secondary { background: #6b7280; }
         header { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; border-bottom: 2px solid #312e81; padding-bottom: 6px; margin-bottom: 12px; }
         .org { font-size: 1.6em; font-weight: 700; color: #312e81; }
+        .brand { display: flex; align-items: center; gap: 10px; }
+        .logo { height: 64px; width: auto; }
         h1 { margin: 0; font-size: 1.3em; text-transform: uppercase; color: #312e81; text-align: right; }
         .folio { text-align: right; font-weight: 700; font-size: 1.1em; }
         .meta { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 24px; background: #f3f4f6; border-radius: 6px; padding: 8px 12px; margin-bottom: 14px; }
@@ -48,7 +51,10 @@
 
 <div class="sheet">
     <header>
-        <div class="org">{{ config('app.name') }}</div>
+        <div class="brand">
+            <img class="logo" src="{{ asset('images/logo.png') }}" alt="Logo de la Fundación Queremos a Ocumare">
+            <div class="org">{{ config('app.name') }}</div>
+        </div>
         <div>
             <h1>Comprobante de {{ $payment->isAdvance() ? 'adelanto' : 'pago' }}</h1>
             <div class="folio">N° {{ $payment->folio() }}</div>

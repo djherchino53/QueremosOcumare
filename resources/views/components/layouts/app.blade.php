@@ -5,6 +5,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{{ $title ?? 'Queremos Ocumare' }}</title>
+    @include('partials.favicon')
     @vite(['resources/css/app.css', 'resources/js/app.js'])
     <style>[x-cloak] { display: none !important; }</style>
     {{-- Menú contraído: se aplica antes de pintar la página para que no "salte" al cargar --}}
@@ -34,8 +35,10 @@
             class="fixed inset-y-0 left-0 z-40 w-64 collapsed:md:w-16 shrink-0 bg-white border-r border-gray-200 flex flex-col transform transition-[transform,width] duration-200 ease-in-out md:static md:translate-x-0"
             :class="sidebarOpen ? 'translate-x-0' : '-translate-x-full'">
             <div class="h-16 flex items-center justify-between px-4 collapsed:md:justify-center collapsed:md:px-0 border-b border-gray-200">
-                <span class="text-xl font-bold text-indigo-600 truncate collapsed:md:hidden">Queremos Ocumare</span>
-                <span class="hidden collapsed:md:inline text-xl font-bold text-indigo-600" aria-hidden="true">QO</span>
+                <a href="{{ route('dashboard') }}" wire:navigate class="flex items-center gap-2 min-w-0 rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">
+                    <img src="{{ asset('images/logo-mark.png') }}" alt="" class="h-10 w-10 shrink-0">
+                    <span class="text-lg font-bold text-indigo-600 truncate collapsed:md:sr-only">Queremos Ocumare</span>
+                </a>
                 <button type="button" @click="sidebarOpen = false"
                     class="md:hidden p-2 text-gray-500 hover:text-gray-700" aria-label="Cerrar menú">
                     <svg class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">

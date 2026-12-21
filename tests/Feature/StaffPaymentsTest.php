@@ -369,6 +369,7 @@ class StaffPaymentsTest extends TestCase
 
         $payment = StaffPayment::firstOrFail();
         $this->actingAs($this->admin)->get(route('staff-payments.print', $payment))
+            ->assertSee('images/logo.png', false)
             ->assertOk()->assertSee('Rosa Limpieza')->assertSee('Neto pagado')->assertSee('$100.00');
     }
 

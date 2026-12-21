@@ -63,6 +63,7 @@ class DeliveryReportTest extends TestCase
         $this->delivered('Paciente De Otro', '2026-11-26 10:00', $this->otherPharmacist);
 
         $this->actingAs($this->pharmacist)->get(route('prescriptions.report'))
+            ->assertSee('images/logo.png', false)
             ->assertOk()
             ->assertSee('Paciente Hoy')
             ->assertSee('Paciente Noche')

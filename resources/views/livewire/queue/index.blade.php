@@ -94,9 +94,12 @@ new #[Layout('components.layouts.fullscreen')] class extends Component {
 
 <div wire:poll.5s.visible class="min-h-screen flex flex-col">
     <header class="flex flex-wrap items-end justify-between gap-4 mb-6 border-b-4 border-indigo-600 pb-3">
-        <div>
-            <h1 class="text-3xl md:text-5xl font-extrabold text-indigo-900">Cola de Pacientes</h1>
-            <p class="text-lg md:text-2xl text-gray-600">{{ $todayLabel }}</p>
+        <div class="flex items-center gap-4">
+            <img src="{{ asset('images/logo-mark.png') }}" alt="Logo de la Fundación Queremos a Ocumare" class="h-14 w-14 md:h-20 md:w-20 shrink-0">
+            <div>
+                <h1 class="text-3xl md:text-5xl font-extrabold text-indigo-900">Cola de Pacientes</h1>
+                <p class="text-lg md:text-2xl text-gray-600">{{ $todayLabel }}</p>
+            </div>
         </div>
         <div class="flex items-center gap-4 md:gap-6">
             <a href="{{ route('dashboard') }}" wire:navigate

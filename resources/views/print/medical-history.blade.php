@@ -18,6 +18,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>{{ $title }} · {{ $patient->name }} · {{ $history->date->format('d/m/Y') }}</title>
+    @include('partials.favicon')
     <style>
         /* Una hoja carta dividida en 4 cuadrantes, para ahorrar papel. */
         @page { size: letter; margin: 0; }
@@ -49,6 +50,8 @@
         header { display: flex; justify-content: space-between; align-items: flex-start; gap: 6px;
                  border-bottom: 1.5px solid #312e81; padding-bottom: 3px; margin-bottom: 5px; }
         .org { font-size: 1.3em; font-weight: 700; color: #312e81; line-height: 1.15; }
+        .brand { display: flex; align-items: center; gap: 8px; }
+        .logo { height: 48px; width: auto; flex-shrink: 0; }
         .doctor { font-weight: 600; }
         .muted { color: #4b5563; font-size: .9em; }
         .doc-title { text-align: right; flex-shrink: 0; }
