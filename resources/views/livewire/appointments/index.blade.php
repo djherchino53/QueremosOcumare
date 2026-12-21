@@ -173,6 +173,11 @@ new class extends Component {
         return [
             'patient_id.required' => 'Busque, escanee o registre al paciente.',
             'patient_id.exists' => 'El paciente seleccionado ya no existe; búsquelo de nuevo.',
+            'date.required' => 'Indique la fecha de la cita.',
+            'date.after_or_equal' => 'La fecha de la cita no puede ser anterior a hoy.',
+            'time.required' => 'Indique la hora de la cita.',
+            'doctor_id.required' => 'Seleccione el médico.',
+            'doctor_id.exists' => 'El médico seleccionado no está disponible; elija otro.',
             'socialCaseReason.required' => 'Indique el motivo del caso social.',
             'socialCaseReason.max' => 'El motivo del caso social no puede pasar de 500 caracteres.',
         ];

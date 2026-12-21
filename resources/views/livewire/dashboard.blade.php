@@ -176,7 +176,10 @@ new class extends Component {
         $this->reset(['patient_id', 'doctor_id', 'date', 'time', 'status', 'specialty', 'notes', 'isModalOpen', 'selectedStudyIds', 'availableStudies', 'socialCase', 'socialCaseReason']);
         $this->includeConsultation = true;
         $this->price = 15;
-        $this->date = now()->format('Y-m-d');
+        // Fecha y hora actuales de Venezuela (el servidor trabaja en UTC).
+        $now = now(config('app.local_timezone'));
+        $this->date = $now->format('Y-m-d');
+        $this->time = $now->format('H:i');
         $this->isModalOpen = true;
     }
 
@@ -190,7 +193,7 @@ new class extends Component {
         $this->validate([
             'patient_id' => 'required|exists:patients,id',
             'doctor_id' => ['required', Rule::exists('users', 'id')->where('role', 'doctor')->where('is_active', true)],
-            'date' => 'required|date|after_or_equal:today',
+            'date' => 'required|date|after_or_equal:' . today(config('app.local_timezone'))->format('Y-m-d'),
             'time' => 'required',
             'status' => 'required',
             'price' => 'required|numeric|min:0',
@@ -199,6 +202,11 @@ new class extends Component {
         ], [
             'patient_id.required' => 'Busque, escanee o registre al paciente.',
             'patient_id.exists' => 'El paciente seleccionado ya no existe; búsquelo de nuevo.',
+            'date.required' => 'Indique la fecha de la cita.',
+            'date.after_or_equal' => 'La fecha de la cita no puede ser anterior a hoy.',
+            'time.required' => 'Indique la hora de la cita.',
+            'doctor_id.required' => 'Seleccione el médico.',
+            'doctor_id.exists' => 'El médico seleccionado no está disponible; elija otro.',
             'socialCaseReason.required' => 'Indique el motivo del caso social.',
             'socialCaseReason.max' => 'El motivo del caso social no puede pasar de 500 caracteres.',
         ]);
@@ -698,7 +706,7 @@ new class extends Component {
                         <div class="grid grid-cols-3 gap-4">
                             <div>
                                 <label class="block text-sm font-bold text-gray-700 mb-1">Fecha</label>
-                                <input type="date" wire:model="date" min="{{ date('Y-m-d') }}"
+                                <input type="date" wire:model="date" min="{{ today(config('app.local_timezone'))->format('Y-m-d') }}"
                                     class="w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500">
                                 @error('date') <span class="text-red-500 text-xs">{{ $message }}</span> @enderror
                             </div>
