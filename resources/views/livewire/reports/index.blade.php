@@ -24,6 +24,20 @@ new class extends Component {
         }
     }
 
+    /**
+     * Rango del período en UTC (como se guardan las fechas) para filtrar por created_at:
+     * los días se cuentan en hora de Venezuela.
+     */
+    private function createdAtRange(): array
+    {
+        $tz = config('app.local_timezone');
+
+        return [
+            \Carbon\Carbon::parse($this->startDate, $tz)->startOfDay()->utc()->format('Y-m-d H:i:s'),
+            \Carbon\Carbon::parse($this->endDate, $tz)->endOfDay()->utc()->format('Y-m-d H:i:s'),
+        ];
+    }
+
     /** Datos de las tres gráficas para el período elegido. */
     public function chartData(): array
     {
@@ -35,6 +49,19 @@ new class extends Component {
             'sqlite' => "strftime('%Y-%m', $column)",
             default => "DATE_FORMAT($column, '%Y-%m')",
         };
+        // Fecha y hora de Venezuela de una columna guardada en UTC (para agrupar por día o mes local).
+        $offset = (int) now(config('app.local_timezone'))->utcOffset(); // minutos, p. ej. -240
+        $local = fn (string $column) => match (DB::getDriverName()) {
+            'pgsql' => "($column + interval '$offset minutes')",
+            'sqlite' => "datetime($column, '$offset minutes')",
+            default => "DATE_ADD($column, INTERVAL $offset MINUTE)",
+        };
+        $day = fn (string $column) => match (DB::getDriverName()) {
+            'pgsql' => "to_char({$local($column)}, 'YYYY-MM-DD')",
+            'sqlite' => "strftime('%Y-%m-%d', {$local($column)})",
+            default => "DATE_FORMAT({$local($column)}, '%Y-%m-%d')",
+        };
+        $localMonth = fn (string $column) => $month($local($column));
 
         // Financial Data
         $finances = CashMovement::select(
@@ -47,21 +74,36 @@ new class extends Component {
             ->orderBy('month')
             ->get();
 
-        // Doctor Performance
+        // Atenciones por médico: citas atendidas (al guardar la historia médica) o completadas.
         $doctorStats = Appointment::select('users.name as doctor_name', DB::raw('count(*) as total'))
             ->join('users', 'appointments.doctor_id', '=', 'users.id')
-            ->whereBetween('date', [$start, $end])
-            ->where('status', 'completed')
+            ->whereBetween('appointments.date', [$start, $end])
+            ->whereIn('appointments.status', ['attended', 'completed'])
             ->groupBy('users.name')
             ->orderBy('total', 'desc')
             ->get();
 
-        // Patient Growth/Mobility
-        $patientStats = Patient::select(DB::raw($month('created_at') . ' as month'),DB::raw('count(*) as total'))
-            ->whereBetween('created_at', [$start . ' 00:00:00', $end . ' 23:59:59'])
-            ->groupBy('month')
-            ->orderBy('month')
-            ->get();
+        // Pacientes nuevos: por día si el período es corto (hasta 62 días), si no por mes; los días o
+        // meses sin registros van en 0 para que la gráfica muestre el período completo.
+        $from = \Carbon\Carbon::parse($start)->startOfDay();
+        $to = \Carbon\Carbon::parse($end)->startOfDay();
+        $byDay = $from->lte($to) && $from->diffInDays($to) <= 62;
+        $period = $byDay ? $day('created_at') : $localMonth('created_at');
+        $patientTotals = Patient::select(DB::raw($period . ' as period'), DB::raw('count(*) as total'))
+            ->whereBetween('created_at', $this->createdAtRange())
+            ->groupBy('period')
+            ->orderBy('period')
+            ->pluck('total', 'period');
+
+        $patientLabels = [];
+        $patientCounts = [];
+        if ($from->lte($to)) {
+            for ($d = $from->copy(); $d->lte($to); $byDay ? $d->addDay() : $d->addMonthNoOverflow()->startOfMonth()) {
+                $key = $byDay ? $d->format('Y-m-d') : $d->format('Y-m');
+                $patientLabels[] = $byDay ? $d->format('d/m') : $d->locale('es')->isoFormat('MMM YYYY');
+                $patientCounts[] = (int) ($patientTotals[$key] ?? 0);
+            }
+        }
 
         return [
             'finance' => [
@@ -74,8 +116,9 @@ new class extends Component {
                 'totals' => $doctorStats->pluck('total'),
             ],
             'patient' => [
-                'labels' => $patientStats->pluck('month'),
-                'totals' => $patientStats->pluck('total'),
+                'labels' => $patientLabels,
+                'totals' => $patientCounts,
+                'byDay' => $byDay,
             ],
         ];
     }
@@ -91,7 +134,9 @@ new class extends Component {
                 'totalIncome' => CashMovement::where('type', 'in')->whereBetween('date', [$start, $end])->sum('amount'),
                 'totalExpense' => CashMovement::where('type', 'out')->whereBetween('date', [$start, $end])->sum('amount'),
                 'totalAppointments' => Appointment::whereBetween('date', [$start, $end])->count(),
-                'newPatients' => Patient::whereBetween('created_at', [$start . ' 00:00:00', $end . ' 23:59:59'])->count(),
+                'newPatients' => Patient::whereBetween('created_at', $this->createdAtRange())->count(),
+                'totalPatients' => Patient::count(),
+                'attendedAppointments' => Appointment::whereBetween('date', [$start, $end])->whereIn('status', ['attended', 'completed'])->count(),
             ]
         ];
     }
@@ -122,7 +167,7 @@ new class extends Component {
     </div>
 
     <!-- Summary Cards -->
-    <div class="grid grid-cols-1 md:grid-cols-4 gap-6 mb-8">
+    <div class="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-4 md:gap-6 mb-8">
         <div class="bg-white p-6 rounded-xl shadow-sm border border-gray-100">
             <p class="text-xs font-bold text-gray-400 uppercase tracking-widest mb-1">Ingresos Totales</p>
             <p class="text-2xl font-black text-green-600">${{ number_format($summary['totalIncome'], 2) }}</p>
@@ -134,10 +179,16 @@ new class extends Component {
         <div class="bg-white p-6 rounded-xl shadow-sm border border-gray-100">
             <p class="text-xs font-bold text-gray-400 uppercase tracking-widest mb-1">Citas en Periodo</p>
             <p class="text-2xl font-black text-indigo-600">{{ $summary['totalAppointments'] }}</p>
+            <p class="text-xs text-gray-400 mt-1">{{ $summary['attendedAppointments'] }} atendidas</p>
         </div>
         <div class="bg-white p-6 rounded-xl shadow-sm border border-gray-100">
             <p class="text-xs font-bold text-gray-400 uppercase tracking-widest mb-1">Nuevos Pacientes</p>
             <p class="text-2xl font-black text-amber-600">{{ $summary['newPatients'] }}</p>
+        </div>
+        <div class="bg-white p-6 rounded-xl shadow-sm border border-gray-100">
+            <p class="text-xs font-bold text-gray-400 uppercase tracking-widest mb-1">Pacientes Registrados</p>
+            <p class="text-2xl font-black text-gray-800">{{ $summary['totalPatients'] }}</p>
+            <p class="text-xs text-gray-400 mt-1">Total en el sistema</p>
         </div>
     </div>
 
@@ -153,15 +204,16 @@ new class extends Component {
 
         <!-- Doctor Chart -->
         <div class="bg-white p-6 rounded-xl shadow-sm border border-gray-200">
-            <h3 class="text-lg font-bold text-gray-800 mb-4">Atenciones por Médico (Citas Completadas)</h3>
-            <div style="height: 300px;" wire:ignore>
+            <h3 class="text-lg font-bold text-gray-800 mb-4">Atenciones por Médico (Citas Atendidas)</h3>
+            <div style="height: 300px;" class="relative" wire:ignore>
                 <canvas id="doctorChart"></canvas>
+                <p data-empty="doctor" class="hidden absolute inset-0 items-center justify-center text-sm text-gray-400">Sin citas atendidas en el período.</p>
             </div>
         </div>
 
         <!-- Patient Growth Chart -->
         <div class="bg-white p-6 rounded-xl shadow-sm border border-gray-200 lg:col-span-2">
-            <h3 class="text-lg font-bold text-gray-800 mb-4">Crecimiento de Pacientes (Nuevos Registros)</h3>
+            <h3 class="text-lg font-bold text-gray-800 mb-4">Crecimiento de Pacientes (Nuevos Registros por {{ $chartData['patient']['byDay'] ? 'Día' : 'Mes' }})</h3>
             <div style="height: 300px;" wire:ignore>
                 <canvas id="patientChart"></canvas>
             </div>
@@ -195,6 +247,10 @@ new class extends Component {
                 options: { maintainAspectRatio: false },
             });
 
+            const doctorEmpty = $wire.$el.querySelector('[data-empty="doctor"]');
+            doctorEmpty.classList.toggle('hidden', data.doctor.totals.length > 0);
+            doctorEmpty.classList.toggle('flex', data.doctor.totals.length === 0);
+
             charts.doctor = new Chart(canvas('doctorChart'), {
                 type: 'doughnut',
                 data: {
@@ -205,15 +261,19 @@ new class extends Component {
             });
 
             charts.patient = new Chart(canvas('patientChart'), {
-                type: 'line',
+                type: 'bar',
                 data: {
                     labels: data.patient.labels,
                     datasets: [{
                         label: 'Nuevos Pacientes', data: data.patient.totals,
-                        borderColor: '#f59e0b', backgroundColor: '#fef3c7', fill: true, tension: 0.4,
+                        backgroundColor: '#f59e0b', borderRadius: 4,
                     }],
                 },
-                options: { maintainAspectRatio: false },
+                options: {
+                    maintainAspectRatio: false,
+                    // Cantidades enteras desde 0.
+                    scales: { y: { beginAtZero: true, ticks: { precision: 0 } } },
+                },
             });
         });
 
