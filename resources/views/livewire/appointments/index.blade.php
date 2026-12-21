@@ -592,28 +592,28 @@ new class extends Component {
         <table class="w-full divide-y divide-gray-200">
             <thead class="bg-gray-50">
                 <tr>
-                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                    <th class="px-3 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                         {{ $singleDay ? 'Hora' : 'Fecha/Hora' }}</th>
-                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Paciente
+                    <th class="px-3 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Paciente
                     </th>
-                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Médico
+                    <th class="px-3 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Médico
                     </th>
-                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Especialidad
+                    <th class="px-3 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Especialidad
                     </th>
-                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Estado
+                    <th class="px-3 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Estado
                     </th>
                     @if($canSeePayments)
-                        <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Pago
+                        <th class="px-3 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Pago
                         </th>
                     @endif
-                    <th class="px-6 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Acciones
+                    <th class="px-3 py-2 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Acciones
                     </th>
                 </tr>
             </thead>
             <tbody class="bg-white divide-y divide-gray-200">
                 @foreach($appointmentsList as $appointment)
                     <tr class="hover:bg-gray-50">
-                        <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
+                        <td class="px-3 py-1.5 whitespace-nowrap text-sm text-gray-900">
                             @if($singleDay)
                                 <div class="font-bold">{{ \Carbon\Carbon::parse($appointment->time)->format('H:i') }}</div>
                             @else
@@ -621,7 +621,7 @@ new class extends Component {
                                 <div class="text-xs text-gray-500">{{ \Carbon\Carbon::parse($appointment->time)->format('H:i') }}</div>
                             @endif
                         </td>
-                        <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
+                        <td class="px-3 py-1.5 whitespace-nowrap text-sm text-gray-900">
                             <a href="{{ route('patients.show', $appointment->patient_id) }}" wire:navigate
                                 class="text-indigo-600 hover:text-indigo-900 font-medium hover:underline transition">
                                 {{ $appointment->patient->name }}
@@ -634,7 +634,7 @@ new class extends Component {
                                         default => 'bg-amber-100 text-amber-800 border-amber-200',
                                     };
                                 @endphp
-                                <div class="mt-1">
+                                <div class="mt-0.5">
                                     <span class="px-2 inline-flex text-[10px] leading-4 font-bold rounded-full border {{ $socialColor }}"
                                         title="Motivo: {{ $appointment->social_case_reason }}">
                                         {{ $appointment->socialCaseLabel() }}
@@ -642,9 +642,9 @@ new class extends Component {
                                 </div>
                             @endif
                         </td>
-                        <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{{ $appointment->doctor?->name ?? 'Sin asignar' }}</td>
-                        <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{{ $appointment->doctor?->specialties->pluck('name')->join(', ') ?: '—' }}</td>
-                        <td class="px-6 py-4 whitespace-nowrap text-sm">
+                        <td class="px-3 py-1.5 whitespace-nowrap text-sm text-gray-500">{{ $appointment->doctor?->name ?? 'Sin asignar' }}</td>
+                        <td class="px-3 py-1.5 whitespace-nowrap text-sm text-gray-500">{{ $appointment->doctor?->specialties->pluck('name')->join(', ') ?: '—' }}</td>
+                        <td class="px-3 py-1.5 whitespace-nowrap text-sm">
                             @php
                                 $colors = [
                                     'pending'   => 'bg-yellow-100 text-yellow-800',
@@ -669,7 +669,7 @@ new class extends Component {
                             </span>
                         </td>
                         @if($canSeePayments)
-                        <td class="px-6 py-4 whitespace-nowrap text-sm">
+                        <td class="px-3 py-1.5 whitespace-nowrap text-sm">
                             <div class="font-bold text-gray-900">${{ number_format($appointment->price, 2) }}</div>
                             @if($appointment->isExonerated())
                                 <span class="px-2 inline-flex text-[10px] leading-4 font-bold rounded-full bg-purple-100 text-purple-800 w-max">
@@ -712,7 +712,7 @@ new class extends Component {
                             @endif
                         </td>
                         @endif
-                        <td class="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
+                        <td class="px-3 py-1.5 whitespace-nowrap text-right text-sm font-medium">
                             <div class="flex justify-end gap-2">
                                 @if($appointment->canDecideSocialCase(auth()->user()))
                                     @php $quotaFull = $appointment->socialQuotaFull(); @endphp
