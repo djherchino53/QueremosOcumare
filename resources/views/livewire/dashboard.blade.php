@@ -64,6 +64,31 @@ new class extends Component {
         ];
     }
 
+    /**
+     * El médico elige desde su agenda de hoy al paciente que va a atender: la cita pasa a "Atendiendo"
+     * (o se retoma si ya lo estaba) y se abre su historia médica, igual que con "Atender" en Citas.
+     */
+    public function attend(int $appointmentId)
+    {
+        $appointment = Appointment::findOrFail($appointmentId);
+
+        abort_unless(Auth::user()->role === 'doctor' && $appointment->doctor_id === Auth::id(), 403);
+        abort_unless(
+            $appointment->date->toDateString() === now(config('app.local_timezone'))->toDateString()
+                && in_array($appointment->status, ['pending', 'confirmed', 'attending'], true),
+            404,
+        );
+
+        if ($appointment->status !== 'attending') {
+            $appointment->update(['status' => 'attending']);
+        }
+
+        return redirect()->route('medical-histories.index', [
+            'patient_id' => $appointment->patient_id,
+            'appointment_id' => $appointment->id,
+        ]);
+    }
+
     public function updatedDoctorId($value)
     {
         if ($value) {
@@ -268,8 +293,10 @@ new class extends Component {
                         <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Hora</th>
                         <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Paciente
                         </th>
+                        @unless($isDoctor)
                         <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Médico
                         </th>
+                        @endunless
                         <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Especialidad
                         </th>
                         <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Estado
@@ -287,7 +314,9 @@ new class extends Component {
                                     <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900 font-medium">
                                         {{ $appointment->patient->name }}
                                     </td>
+                                    @unless($isDoctor)
                                     <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{{ $appointment->doctor?->name ?? 'Sin asignar' }}</td>
+                                    @endunless
                                     <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{{ $appointment->doctor?->specialties->pluck('name')->join(', ') ?: '—' }}</td>
                                     <td class="px-6 py-4 whitespace-nowrap text-sm">
                                         <span class="px-2 inline-flex text-xs leading-5 font-semibold rounded-full 
@@ -314,9 +343,21 @@ new class extends Component {
                                         </span>
                                     </td>
                                     <td class="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
+                                        @if($isDoctor)
+                                            @if(in_array($appointment->status, ['pending', 'confirmed', 'attending']))
+                                                <button type="button" wire:click="attend({{ $appointment->id }})"
+                                                    aria-label="{{ $appointment->status === 'attending' ? 'Continuar' : 'Atender' }} a {{ $appointment->patient->name }}"
+                                                    class="inline-flex items-center gap-1 px-3 py-1.5 rounded-md text-white font-bold shadow-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 {{ $appointment->status === 'attending' ? 'bg-orange-600 hover:bg-orange-700 focus-visible:ring-orange-500' : 'bg-green-600 hover:bg-green-700 focus-visible:ring-green-500' }}">
+                                                    {{ $appointment->status === 'attending' ? 'Continuar' : 'Atender' }}
+                                                </button>
+                                            @else
+                                                <span class="text-gray-400">—</span>
+                                            @endif
+                                        @else
                                         <a href="{{ route('appointments.index') }}"
                                             class="text-indigo-600 hover:text-indigo-900 bg-indigo-50 px-3 py-1 rounded transition">Ver
                                             en Agenda</a>
+                                        @endif
                                     </td>
                                 </tr>
                     @endforeach
@@ -338,6 +379,8 @@ new class extends Component {
         @endif
     </div>
 
+    {{-- Disponibilidad y contactos de médicos: no se le muestran al médico en su inicio --}}
+    @unless($isDoctor)
     <!-- Calendar: Availability of Doctors -->
     <div x-data="{ isOpen: false }" class="bg-white rounded-lg shadow overflow-hidden border border-gray-200">
         <button @click="isOpen = !isOpen"
@@ -483,6 +526,7 @@ new class extends Component {
             </div>
         </div>
     </div>
+    @endunless
 
     <!-- Modal Nueva Cita -->
     @if($isModalOpen)
