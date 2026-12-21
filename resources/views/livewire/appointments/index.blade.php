@@ -107,6 +107,8 @@ new class extends Component {
             'canAttend' => $this->canAttend(),
             'canContinue' => $this->canContinue(),
             'canSeePayments' => $this->canSeePayments(),
+            // Con el filtro de un solo día la fecha ya está a la vista: la lista muestra solo la hora.
+            'singleDay' => trim($this->filterPatientSearch) === '' && !$this->filterFrom && (bool) $this->filterDate,
             'assignableDoctors' => User::where('role', 'doctor')
                 ->where(fn ($q) => $q->where('is_active', true)->orWhere('id', $this->doctor_id ?: 0))
                 ->with('specialties.estudios')
@@ -586,7 +588,7 @@ new class extends Component {
             <thead class="bg-gray-50">
                 <tr>
                     <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                        Fecha/Hora</th>
+                        {{ $singleDay ? 'Hora' : 'Fecha/Hora' }}</th>
                     <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Paciente
                     </th>
                     <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Médico
@@ -607,8 +609,12 @@ new class extends Component {
                 @foreach($appointmentsList as $appointment)
                     <tr class="hover:bg-gray-50">
                         <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                            <div class="font-bold">{{ $appointment->date->format('d/m/Y') }}</div>
-                            <div class="text-xs text-gray-500">{{ $appointment->time }}</div>
+                            @if($singleDay)
+                                <div class="font-bold">{{ \Carbon\Carbon::parse($appointment->time)->format('H:i') }}</div>
+                            @else
+                                <div class="font-bold">{{ $appointment->date->format('d/m/Y') }}</div>
+                                <div class="text-xs text-gray-500">{{ \Carbon\Carbon::parse($appointment->time)->format('H:i') }}</div>
+                            @endif
                         </td>
                         <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
                             <a href="{{ route('patients.show', $appointment->patient_id) }}" wire:navigate
