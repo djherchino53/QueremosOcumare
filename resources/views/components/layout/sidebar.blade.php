@@ -11,6 +11,14 @@ new class extends Component { };
                 <span class="ml-2">Inicio</span>
             </a>
 
+            {{-- Se abre a pantalla completa, sin este menú --}}
+            @if(in_array(auth()->user()->role, ['super_admin', 'admin', 'doctor', 'receptionist', 'nurse']))
+                <a href="{{ route('queue.index') }}" wire:navigate
+                    class="flex items-center px-4 py-2 text-sm font-medium rounded-md hover:bg-indigo-50 hover:text-indigo-600">
+                    <span class="ml-2">Cola de Pacientes</span>
+                </a>
+            @endif
+
             @if(auth()->user()->role === 'doctor')
                 <a href="{{ route('medical-doctors.profile') }}" wire:navigate
                     class="flex items-center px-4 py-2 text-sm font-medium rounded-md hover:bg-indigo-50 hover:text-indigo-600 {{ request()->routeIs('medical-doctors.profile') ? 'bg-indigo-50 text-indigo-600' : '' }}">
@@ -54,7 +62,8 @@ new class extends Component { };
             @endif
 
 
-            @if(auth()->user()->role !== 'pharmacist')
+            {{-- Mismos roles que la ruta de Citas --}}
+            @if(in_array(auth()->user()->role, ['super_admin', 'admin', 'doctor', 'receptionist', 'nurse']))
                 <a href="{{ route('appointments.index') }}" wire:navigate
                     class="flex items-center px-4 py-2 text-sm font-medium rounded-md hover:bg-indigo-50 hover:text-indigo-600 {{ request()->routeIs('appointments.*') ? 'bg-indigo-50 text-indigo-600' : '' }}">
                     <span class="ml-2">Citas Médicas</span>

@@ -8,6 +8,7 @@
         $labels = [
             'patients' => 'Pacientes',
             'appointments' => 'Citas',
+            'queue' => 'Cola de Pacientes',
             'medical-histories' => 'Historias Médicas',
             'users' => 'Usuarios',
             'medical-specialties' => 'Especialidades',

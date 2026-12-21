@@ -29,6 +29,7 @@ Route::middleware(['auth'])->group(function () {
     // Rutas EXCLUYENDO Farmacia (Citas Médicas)
     Route::middleware(['role:super_admin,admin,doctor,receptionist,nurse'])->group(function () {
         Volt::route('/appointments', 'appointments.index')->name('appointments.index');
+        Volt::route('/queue', 'queue.index')->name('queue.index');
     });
 
     // Rutas para Médicos y Admin (NO Recepción, NO Farmacia)
