@@ -1,5 +1,6 @@
 import defaultTheme from 'tailwindcss/defaultTheme';
 import forms from '@tailwindcss/forms';
+import plugin from 'tailwindcss/plugin';
 
 /** @type {import('tailwindcss').Config} */
 export default {
@@ -17,5 +18,9 @@ export default {
         },
     },
 
-    plugins: [forms],
+    plugins: [
+        forms,
+        // Menú lateral contraído: <html class="sb-collapsed"> (ver layouts/app.blade.php).
+        plugin(({ addVariant }) => addVariant('collapsed', '.sb-collapsed &')),
+    ],
 };
