@@ -340,6 +340,8 @@ new class extends Component {
         $appointment = Appointment::findOrFail($appointmentId);
 
         abort_unless($appointment->status === 'attending' ? $this->canContinue() : $this->canAttend(), 403);
+        // Solo se atiende una cita pagada o un caso social aceptado; retomar una en curso siempre se puede.
+        abort_unless($appointment->status === 'attending' || $appointment->isReadyForCare(), 403);
         if ($appointment && in_array($appointment->status, ['pending', 'confirmed'])) {
             $appointment->update(['status' => 'attending']);
         }
@@ -372,9 +374,9 @@ new class extends Component {
         $appointment = Appointment::with(['patient', 'doctor'])->find($id);
         if (!$appointment) return;
 
-        // El cobro solo se habilita cuando la cita cambia a estado 'attended' o 'completed',
-        // y nunca en un caso social por aprobar o exonerado.
-        if (!in_array($appointment->status, ['attended', 'completed']) || !$appointment->isChargeable()) {
+        // Se cobra antes de atender (el pago habilita "Atender" y la cola de pacientes);
+        // nunca una cita cancelada, ni un caso social por aprobar o exonerado.
+        if ($appointment->status === 'cancelled' || !$appointment->isChargeable()) {
             return;
         }
 
@@ -673,7 +675,7 @@ new class extends Component {
                             <div class="font-bold text-gray-900">${{ number_format($appointment->price, 2) }}</div>
                             @if($appointment->isExonerated())
                                 <span class="px-2 inline-flex text-[10px] leading-4 font-bold rounded-full bg-purple-100 text-purple-800 w-max">
-                                    Exonerado (caso social)
+                                    Exonerado
                                 </span>
                                 @if($appointment->social_case_original_price !== null)
                                     <div class="text-[10px] font-semibold text-gray-500">Valor del servicio: ${{ number_format($appointment->social_case_original_price, 2) }}</div>
@@ -693,20 +695,20 @@ new class extends Component {
                                     @endif
                                 </div>
                             @else
-                                @if(in_array($appointment->status, ['attended', 'completed']))
+                                @if($appointment->status !== 'cancelled')
                                     <button wire:click="openPaymentModal({{ $appointment->id }})"
                                         class="px-2 py-0.5 inline-flex text-[10px] leading-4 font-bold rounded-full bg-red-100 text-red-800 hover:bg-red-200 transition cursor-pointer border border-red-200 flex items-center gap-1 shadow-xs"
                                         title="Hacer clic para proceder con el cobro de la cita">
                                         <svg class="w-2.5 h-2.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path>
                                         </svg>
-                                        Cobrar (Pendiente)
+                                        Por Cobrar
                                     </button>
                                 @else
                                     <button disabled
                                         class="px-2 py-0.5 inline-flex text-[10px] leading-4 font-bold rounded-full bg-gray-100 text-gray-400 border border-gray-200 cursor-not-allowed opacity-75"
-                                        title="El cobro se habilita únicamente cuando la cita pasa a estado Atendido">
-                                        Pendiente
+                                        title="La cita está cancelada">
+                                        Cancelada
                                     </button>
                                 @endif
                             @endif
@@ -731,9 +733,11 @@ new class extends Component {
                                     </button>
                                 @endif
                                 @if(($canAttend && in_array($appointment->status, ['pending', 'confirmed'])) || ($canContinue && $appointment->status === 'attending'))
-                                    <button wire:click="attendPatient({{ $appointment->id }})"
-                                        class="px-3 py-1 rounded transition text-white flex items-center gap-1 font-semibold text-xs"
-                                        style="background-color: {{ $appointment->status === 'attending' ? '#ea580c' : '#16a34a' }};">
+                                    @php $careBlocked = $appointment->status === 'attending' ? null : $appointment->careBlockedReason(); @endphp
+                                    <button wire:click="attendPatient({{ $appointment->id }})" @disabled($careBlocked)
+                                        @if($careBlocked) title="{{ $careBlocked }}: se habilita cuando la cita esté pagada o el médico acepte el caso social" @endif
+                                        class="px-3 py-1 rounded transition text-white flex items-center gap-1 font-semibold text-xs disabled:cursor-not-allowed"
+                                        style="background-color: {{ $careBlocked ? '#9ca3af' : ($appointment->status === 'attending' ? '#ea580c' : '#16a34a') }};">
                                         <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
                                                 d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01">

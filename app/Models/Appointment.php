@@ -58,6 +58,31 @@ class Appointment extends Model
         return $this->payment_status !== 'paid' && !$this->socialCasePending() && !$this->isExonerated();
     }
 
+    /**
+     * Lista para atenderse: pagada, o caso social aceptado por el médico. Hasta entonces no entra
+     * a la cola de pacientes ni se habilita "Atender".
+     */
+    public function isReadyForCare(): bool
+    {
+        return $this->payment_status === 'paid' || $this->isExonerated();
+    }
+
+    public function scopeReadyForCare($query)
+    {
+        return $query->where(fn ($q) => $q->where('payment_status', 'paid')
+            ->orWhere(fn ($q) => $q->where('social_case', true)->where('social_case_status', self::SOCIAL_APPROVED)));
+    }
+
+    /** Por qué todavía no se puede atender (null si ya se puede). */
+    public function careBlockedReason(): ?string
+    {
+        if ($this->isReadyForCare()) {
+            return null;
+        }
+
+        return $this->socialCasePending() ? 'Caso social por aprobar' : 'Por pagar';
+    }
+
     /** Citas que se pueden cobrar (para la lista de Caja). */
     public function scopeChargeable($query)
     {

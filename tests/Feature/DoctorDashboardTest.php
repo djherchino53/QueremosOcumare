@@ -35,7 +35,7 @@ class DoctorDashboardTest extends TestCase
     {
         return Appointment::create([
             'patient_id' => Patient::create(['name' => $patient, 'dni' => 'V-' . random_int(1000000, 99999999)])->id,
-            'doctor_id' => ($doctor ?? $this->doctor)->id, 'date' => $date, 'time' => $time, 'status' => $status, 'price' => 15,
+            'doctor_id' => ($doctor ?? $this->doctor)->id, 'date' => $date, 'time' => $time, 'status' => $status, 'price' => 15, 'payment_status' => 'paid', // pagada: lista para atenderse
         ]);
     }
 

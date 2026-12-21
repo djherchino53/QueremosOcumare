@@ -97,6 +97,9 @@ new class extends Component {
             404,
         );
 
+        // Solo se atiende una cita pagada o un caso social aceptado; retomar una en curso siempre se puede.
+        abort_unless($appointment->status === 'attending' || $appointment->isReadyForCare(), 403);
+
         if ($appointment->status !== 'attending') {
             $appointment->update(['status' => 'attending']);
         }
@@ -453,7 +456,15 @@ new class extends Component {
                                     </td>
                                     <td class="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
                                         @if($isDoctor)
-                                            @if(in_array($appointment->status, ['pending', 'confirmed', 'attending']))
+                                            @php $careBlocked = $appointment->status === 'attending' ? null : $appointment->careBlockedReason(); @endphp
+                                            @if(in_array($appointment->status, ['pending', 'confirmed']) && $careBlocked)
+                                                <button type="button" disabled
+                                                    title="Se habilita cuando la cita esté pagada o se acepte el caso social"
+                                                    aria-label="Atender a {{ $appointment->patient->name }}: {{ $careBlocked }}"
+                                                    class="inline-flex items-center gap-1 px-3 py-1.5 rounded-md font-bold text-gray-500 bg-gray-200 cursor-not-allowed">
+                                                    {{ $careBlocked }}
+                                                </button>
+                                            @elseif(in_array($appointment->status, ['pending', 'confirmed', 'attending']))
                                                 <button type="button" wire:click="attend({{ $appointment->id }})"
                                                     aria-label="{{ $appointment->status === 'attending' ? 'Continuar' : 'Atender' }} a {{ $appointment->patient->name }}"
                                                     class="inline-flex items-center gap-1 px-3 py-1.5 rounded-md text-white font-bold shadow-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 {{ $appointment->status === 'attending' ? 'bg-orange-600 hover:bg-orange-700 focus-visible:ring-orange-500' : 'bg-green-600 hover:bg-green-700 focus-visible:ring-green-500' }}">

@@ -206,7 +206,7 @@ class SocialCaseTest extends TestCase
         Volt::actingAs($this->reception)->test('appointments.index')
             ->set('filterDate', '')
             ->assertSee('Caso social por aprobar')
-            ->assertSee('Exonerado (caso social)')
+            ->assertSee('Exonerado')
             ->call('openPaymentModal', $pending->id)
             ->assertSet('isPaymentModalOpen', false)
             ->call('openPaymentModal', $exonerated->id)
@@ -231,7 +231,7 @@ class SocialCaseTest extends TestCase
 
         Volt::actingAs($this->reception)->test('appointments.index')
             ->set('filterDate', '')
-            ->assertSee('Cobrar (Pendiente)')
+            ->assertSee('Por Cobrar')
             ->call('openPaymentModal', $appointment->id)
             ->assertSet('isPaymentModalOpen', true)
             ->call('processPayment')

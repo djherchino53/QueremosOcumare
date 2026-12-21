@@ -40,6 +40,8 @@ new #[Layout('components.layouts.fullscreen')] class extends Component {
         $appointments = Appointment::with('patient:id,name,first_names,last_names')
             ->whereDate('date', $now->toDateString())
             ->whereIn('status', [...self::WAITING, self::ATTENDING])
+            // En espera solo entran las citas pagadas o los casos sociales aceptados.
+            ->where(fn ($q) => $q->where('status', self::ATTENDING)->orWhere(fn ($q) => $q->readyForCare()))
             // Si quien mira es un médico, solo su cola (en Citas también solo ve a sus pacientes).
             ->when(Auth::user()->role === 'doctor', fn ($q) => $q->where('doctor_id', Auth::id()))
             ->orderBy('time')
